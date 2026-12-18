@@ -5,6 +5,7 @@ import type { ActionState } from "@/lib/validation/form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ClockIcon } from "@/components/exams/status-icons";
+import { resultMessage, type Message } from "./result-message";
 
 export type BlockedRow = {
   lectureId: string;
@@ -19,17 +20,6 @@ export type BlockedRow = {
   /** Prepared on the server, e.g. "Waiting 3 days". */
   waited: string;
 };
-
-type Message = { tone: "success" | "error"; text: string };
-
-/** What the professor reads after the action answers. Exported for the flow's wording check. */
-export function resultMessage(label: string, result: ActionState): Message {
-  if (result?.error) return { tone: "error", text: `Couldn\u2019t unlock ${label}. ${result.error}` };
-  if (result?.success === "Already unlocked.") return { tone: "success", text: `${label} was already unlocked.` };
-  if (result?.success === "Unlocked.")
-    return { tone: "success", text: `Unlocked ${label}. They can open the next lecture now.` };
-  return { tone: "success", text: result?.success ?? "Done." };
-}
 
 /**
  * Students waiting for the professor to unlock a lecture. Each row's Unlock is
