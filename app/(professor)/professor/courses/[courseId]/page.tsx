@@ -4,9 +4,16 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { getCourseForProfessor } from "@/lib/data/courses";
 import { listExamsForProfessor } from "@/lib/data/exams";
+import { listBlockedStudents, type BlockedStudent } from "@/lib/data/lecture-unlocks";
+import { unlockStudentOnLecture } from "@/lib/lectures/actions";
+import { waitedLabel } from "@/lib/lectures/waited";
+import { logger } from "@/lib/logger";
 import { createExam } from "@/lib/exams/actions";
 import { inviteStudent, removeStudent, revokeInvitation } from "@/lib/enrollments/actions";
+import { Alert } from "@/components/ui/alert";
 import { CardTitle } from "@/components/ui/card";
+import { TextLink } from "@/components/ui/text-link";
+import { BlockedStudents, type BlockedRow } from "@/components/lecture-lock/blocked-students";
 import { PageHeader } from "@/components/ui/page-header";
 import { BackLink } from "@/components/ui/back-link";
 import { buttonClassName } from "@/components/ui/button";
@@ -43,6 +50,28 @@ export default async function ProfessorCoursePage({
   const published = course.lectures.filter((l) => l.status === "published").length;
   const enrolledCount = course.roster.enrolled.length;
   const invitedCount = course.roster.invited.length;
+
+  // Students who used both attempts on a quick check question. A failed load
+  // is shown as an error in its own block; it must not take the page down.
+  let blocked: BlockedStudent[] = [];
+  let blockedLoadFailed = false;
+  try {
+    blocked = await listBlockedStudents(course.id, user);
+  } catch (err) {
+    blockedLoadFailed = true;
+    logger.error("blocked students list failed", { courseId: course.id, err: err instanceof Error ? err.message : String(err) });
+  }
+  const now = new Date();
+  const blockedRows: BlockedRow[] = blocked.map((b) => ({
+    lectureId: b.lectureId,
+    lectureTitle: b.lectureTitle,
+    studentId: b.studentId,
+    label: b.name ?? b.email ?? "Student",
+    email: b.name && b.email ? b.email : null,
+    blockedAt: b.blockedAt.toISOString(),
+    waited: waitedLabel(b.blockedAt, now),
+  }));
+  const blockedStudentCount = new Set(blocked.map((b) => b.studentId)).size;
 
   const publishedMaterials = course.materials.filter((m) => m.status === "published").length;
   const publishedExams = examList.filter((e) => e.status === "published").length;
@@ -115,15 +144,25 @@ export default async function ProfessorCoursePage({
       ),
     },
     students: {
-      status: `${enrolledCount} enrolled${invitedCount > 0 ? ` · ${invitedCount} invited` : ""}`,
+      status: `${enrolledCount} enrolled${invitedCount > 0 ? ` · ${invitedCount} invited` : ""}${blockedStudentCount > 0 ? ` · ${blockedStudentCount} waiting to be unlocked` : ""}`,
       node: (
-        /* Bound ids are re-validated and ownership re-checked inside each action. */
-        <RosterManager
-          roster={course.roster}
-          invite={inviteStudent.bind(null, course.id)}
-          remove={removeStudent.bind(null, course.id)}
-          revoke={revokeInvitation.bind(null, course.id)}
-        />
+        <>
+          <div id="blocked-students" className="mb-6 rounded-lg border border-hairline bg-canvas p-4 sm:p-5">
+            <CardTitle as="h3">Waiting for you to unlock</CardTitle>
+            <p className="mb-4 mt-1 text-sm text-muted">
+              Students who used both attempts on a lecture&apos;s quick check question. They can&apos;t open the next lecture until you unlock it. They have to contact you outside the app.
+            </p>
+            {/* The action is re-validated and ownership + enrollment re-checked inside it. */}
+            <BlockedStudents rows={blockedRows} unlock={unlockStudentOnLecture} loadError={blockedLoadFailed} />
+          </div>
+          {/* Bound ids are re-validated and ownership re-checked inside each action. */}
+          <RosterManager
+            roster={course.roster}
+            invite={inviteStudent.bind(null, course.id)}
+            remove={removeStudent.bind(null, course.id)}
+            revoke={revokeInvitation.bind(null, course.id)}
+          />
+        </>
       ),
     },
   };
@@ -142,6 +181,13 @@ export default async function ProfessorCoursePage({
           </Link>
         }
       />
+
+      {blockedStudentCount > 0 && (
+        <Alert tone="warning">
+          {blockedStudentCount === 1 ? "1 student is" : `${blockedStudentCount} students are`} waiting for you to unlock a lecture.{" "}
+          <TextLink href="#students">Review</TextLink>
+        </Alert>
+      )}
 
       <CourseFrame sections={sections}>
         {sections.map((s) => (
