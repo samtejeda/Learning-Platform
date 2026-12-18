@@ -1,12 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DEFAULT_CONTENT_LANGUAGE, type ContentLanguage } from "@/lib/exams/language";
 import type { ComprehensionStatus } from "@/lib/lectures/comprehension";
 import { CheckIcon, WarnIcon } from "@/components/exams/status-icons";
 import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import { SegmentedRadio } from "@/components/ui/segmented-radio";
 import {
@@ -32,10 +33,16 @@ export function ComprehensionQuestion({
   lectureId,
   initial,
   defaultLanguage = DEFAULT_CONTENT_LANGUAGE,
+  unlocked = false,
+  next = null,
 }: {
   lectureId: string;
   initial: Initial;
   defaultLanguage?: ContentLanguage;
+  /** The teacher has let this student through (status still says "blocked": the attempts are history). */
+  unlocked?: boolean;
+  /** The next lecture; linked here once it is open (passed, or unlocked by the teacher). */
+  next?: { href: string; title: string } | null;
 }) {
   const uid = useId();
   const router = useRouter();
@@ -116,7 +123,15 @@ export function ComprehensionQuestion({
             </p>
           </Alert>
         )}
-        {state.status === "blocked" && (
+        {state.status === "blocked" && unlocked && (
+          <Alert tone="success">
+            <p className="flex items-center gap-2 font-medium">
+              <CheckIcon />
+              Your teacher has let you through. You can open the next lecture.
+            </p>
+          </Alert>
+        )}
+        {state.status === "blocked" && !unlocked && (
           <Alert tone="info">
             <p>
               {state.lastWrong ? "That wasn't the right answer, and you've used both attempts on this question." : "You've used both attempts on this question."}
@@ -133,6 +148,12 @@ export function ComprehensionQuestion({
         )}
         {state.status === "retry" && !state.lastWrong && <Alert tone="info">{attemptsLeftText(state.attemptsRemaining)}</Alert>}
       </div>
+
+      {next && (state.status === "passed" || (state.status === "blocked" && unlocked)) && (
+        <Link href={next.href} className={buttonClassName("primary", false, "md", "mt-4 min-h-11 w-full sm:w-auto")}>
+          <span className="truncate">Next: {next.title}</span>
+        </Link>
+      )}
 
       {question && (
         <form onSubmit={submit} noValidate className="mt-4 space-y-4">

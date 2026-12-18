@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { CompletionBanner } from "./completion-banner";
+import { LockedNotice } from "./locked-notice";
 import { useLectureProgress } from "./use-lecture-progress";
 import { useRefreshOnComplete } from "./use-refresh-on-complete";
 import type { UploadStream } from "./use-stream-url";
@@ -257,6 +258,9 @@ export function VideoPlayer({ lectureId, title, durationSeconds, tracksProgress,
   const controlBtn =
     "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-on-dark hover:bg-surface-dark-elevated focus-visible:focus-ring";
   const loadError = stream.status === "error" ? stream.message : mediaError;
+
+  // The server refused a progress ping with 403 "locked": not a player error.
+  if (progress.locked) return <LockedNotice />;
 
   return (
     <div className="space-y-4">

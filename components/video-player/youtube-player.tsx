@@ -5,6 +5,7 @@ import type { ProgressView } from "@/lib/data/progress";
 import { Alert } from "@/components/ui/alert";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { CompletionBanner } from "./completion-banner";
+import { LockedNotice } from "./locked-notice";
 import { useLectureProgress } from "./use-lecture-progress";
 import { useRefreshOnComplete } from "./use-refresh-on-complete";
 import { POLL_MS, YoutubeTracker, exceedsCreditedSpeed, type ProgressSink } from "./youtube-adapter";
@@ -83,6 +84,9 @@ export function YoutubePlayer({ lectureId, title, videoId, durationSeconds, trac
     },
     [],
   );
+
+  // The server refused a progress ping with 403 "locked": not a player error.
+  if (progress.locked) return <LockedNotice />;
 
   return (
     <div className="space-y-4">

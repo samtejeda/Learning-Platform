@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { ProgressView } from "@/lib/data/progress";
+import { LockedNotice } from "./locked-notice";
 import { useStreamUrl } from "./use-stream-url";
 import { VideoPlayer } from "./video-player";
 
@@ -33,6 +34,8 @@ type Props = {
  */
 export function LecturePlayer(props: Props) {
   const stream = useStreamUrl(props.lectureId);
+
+  if (stream.status === "locked") return <LockedNotice />;
 
   if (stream.status === "ready" && stream.source === "youtube") {
     return (
