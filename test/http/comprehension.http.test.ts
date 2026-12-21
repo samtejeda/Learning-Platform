@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { lectureComprehensionAttempts, lectureProgress } from "@/lib/db/schema";
 import { resetSeedData, SEED, seedUsers } from "@/test/seed";
@@ -141,7 +142,8 @@ describe("comprehension question over HTTP", () => {
   });
 
   it("stores no chosen option", async () => {
-    const rows = await db.select().from(lectureComprehensionAttempts);
+    // Only this file's own lectures: the shared database also holds real rows.
+    const rows = await db.select().from(lectureComprehensionAttempts).where(inArray(lectureComprehensionAttempts.lectureId, Object.values(ids)));
     expect(rows.length).toBeGreaterThanOrEqual(4);
     for (const r of rows) {
       expect(Object.keys(r).sort()).toEqual(["attemptNumber", "correct", "createdAt", "id", "lectureId", "questionSlot", "studentId"]);

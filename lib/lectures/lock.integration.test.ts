@@ -114,8 +114,8 @@ async function lecture(courseId: string, spec: Spec = {}): Promise<string> {
   order.push(id);
   if (spec.question) {
     actAs(SEED.profA.id);
-    expect(await saveLectureComprehension(id, null, fd(question))).toEqual({ success: "Comprehension question saved." });
-    expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+    expect(await saveLectureComprehension(id, null, fd(question))).toEqual({ success: "Quick check question saved." });
+    expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
   }
   if (spec.publish !== false) expect(await setLecturePublished(id, true)).toBe(true);
   return id;
@@ -389,13 +389,13 @@ describe("comprehension locks", () => {
       it("turning the question off opens the next lecture, on locks it again; attempts are kept", async () => {
         expect(await lockOf(courseId, SEED.student2.id, L[1])).not.toBeNull();
         actAs(SEED.profA.id);
-        expect(await disableLectureComprehension(L[0])).toEqual({ success: "Comprehension question turned off." });
+        expect(await disableLectureComprehension(L[0])).toEqual({ success: "Quick check question turned off." });
         expect(await lockOf(courseId, SEED.student2.id, L[1])).toBeNull();
         expect(await lockOf(courseId, SEED.student2.id, L[2])).toBeNull();
         actAs(SEED.student2.id);
         expect((await stream(L[1])).status).toBe(200);
         actAs(SEED.profA.id);
-        expect(await enableLectureComprehension(L[0])).toEqual({ success: "Comprehension question turned on." });
+        expect(await enableLectureComprehension(L[0])).toEqual({ success: "Quick check question turned on." });
         expect(await lockOf(courseId, SEED.student2.id, L[1])).not.toBeNull();
         // The unlock and the attempts of student 1 survived the toggle.
         expect(await lockOf(courseId, SEED.student.id, L[1])).toBeNull();
@@ -461,7 +461,7 @@ describe("comprehension locks", () => {
 
       // The professor changes the key afterwards: the stored pass is untouched.
       actAs(SEED.profA.id);
-      expect(await saveLectureComprehension(first, null, fd({ ...question, q1Correct: "2" }))).toEqual({ success: "Comprehension question saved." });
+      expect(await saveLectureComprehension(first, null, fd({ ...question, q1Correct: "2" }))).toEqual({ success: "Quick check question saved." });
       expect(await lockOf(courseId, SEED.student.id, next)).toBeNull();
       actAs(SEED.student.id);
       expect((await stream(next)).status).toBe(200);

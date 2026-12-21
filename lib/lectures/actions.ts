@@ -232,10 +232,10 @@ export async function publishLecture(lectureId: string): Promise<ActionState> {
   // (re-checked under a lock inside setLecturePublished).
   const problems = await comprehensionPublishProblems(lecture.id);
   if (problems.length > 0) {
-    return { error: `Finish the comprehension question or turn it off before publishing. ${describeProblems(problems)}` };
+    return { error: `Finish the quick check question or turn it off before publishing. ${describeProblems(problems)}` };
   }
   if (!(await setLecturePublished(lecture.id, true))) {
-    return { error: "This lecture can't be published right now. Check the video and the comprehension question." };
+    return { error: "This lecture can't be published right now. Check the video and the quick check question." };
   }
   revalidatePath(`/professor/courses/${lecture.courseId}`);
   return { success: "Published." };
@@ -325,7 +325,7 @@ function editResultToState(result: ComprehensionEditResult, success: string): Ac
   if (!result.ok) {
     return result.reason === "not_found"
       ? { error: NOT_FOUND }
-      : { error: `The comprehension question isn't complete. ${describeProblems(result.problems)}` };
+      : { error: `The quick check question isn't complete. ${describeProblems(result.problems)}` };
   }
   revalidatePath(`/professor/courses/${result.courseId}`);
   return { success };
@@ -349,7 +349,7 @@ export async function saveLectureComprehension(
   if (!second.ok) return { error: second.error };
 
   const result = await saveOwnedComprehension(id.data, user, [first.value, second.value]);
-  return editResultToState(result, "Comprehension question saved.");
+  return editResultToState(result, "Quick check question saved.");
 }
 
 /** Turn the question on. Refused unless it is complete in both languages. */
@@ -357,7 +357,7 @@ export async function enableLectureComprehension(lectureId: string): Promise<Act
   const user = await assertRole("professor", "admin");
   const id = uuidSchema.safeParse(lectureId);
   if (!id.success) return { error: NOT_FOUND };
-  return editResultToState(await setOwnedComprehensionEnabled(id.data, user, true), "Comprehension question turned on.");
+  return editResultToState(await setOwnedComprehensionEnabled(id.data, user, true), "Quick check question turned on.");
 }
 
 /** Turn the question off. The written question is kept, so turning it back on loses nothing. */
@@ -365,7 +365,7 @@ export async function disableLectureComprehension(lectureId: string): Promise<Ac
   const user = await assertRole("professor", "admin");
   const id = uuidSchema.safeParse(lectureId);
   if (!id.success) return { error: NOT_FOUND };
-  return editResultToState(await setOwnedComprehensionEnabled(id.data, user, false), "Comprehension question turned off.");
+  return editResultToState(await setOwnedComprehensionEnabled(id.data, user, false), "Quick check question turned off.");
 }
 
 // ─── Unlock a student (professor) ─────────────────────────────────────────────

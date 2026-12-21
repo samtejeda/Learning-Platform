@@ -330,7 +330,7 @@ describe("YouTube lectures", () => {
       // Constructed directly: the actions would refuse to enable an incomplete question.
       await db.update(lectures).set({ comprehensionEnabled: true }).where(eq(lectures.id, id));
       actAs(SEED.profA.id);
-      expect(await publishLecture(id)).toMatchObject({ error: expect.stringContaining("comprehension") });
+      expect(await publishLecture(id)).toMatchObject({ error: expect.stringContaining("quick check") });
       expect(await setLecturePublished(id, true)).toBe(false);
       expect((await row(id)).publishedAt).toBeNull();
 
@@ -340,12 +340,12 @@ describe("YouTube lectures", () => {
           q1PromptEs: "Question 1 (es)", q1PromptEn: "Question 1 (en)",
           q1OptionsEs: "A (es)\nB (es)\nC (es)", q1OptionsEn: "A (en)\nB (en)\nC (en)", q1Correct: "1",
         })),
-      ).toEqual({ success: "Comprehension question saved." });
+      ).toEqual({ success: "Quick check question saved." });
       expect(await publishLecture(id)).toEqual({ success: "Published." });
       // Turn it back off: an enabled, uncleared question locks every later
       // lecture in this course for the student (comprehension locks), and the
       // stream/progress tests below use later lectures.
-      expect(await disableLectureComprehension(id)).toEqual({ success: "Comprehension question turned off." });
+      expect(await disableLectureComprehension(id)).toEqual({ success: "Quick check question turned off." });
     });
   });
 
