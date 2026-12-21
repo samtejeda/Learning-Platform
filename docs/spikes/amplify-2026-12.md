@@ -21,7 +21,7 @@ Most findings below are [verified] against a real preview deployment, a real clo
 | G1 Hosting | **PASS with one required workaround** | `nodeLinker: hoisted` needed for the `proxy.ts` packager; cold start about +2.2 s |
 | G2 Auth | **PASS, with a gap (phone OTP); email delivery verified, cloud reset-link completion not run** | role must live in our own table; mapping column replaces the trigger |
 | G3 Database | **PASS** | Drizzle + postgres.js work; baseline plan works; forward migrations work; Data API stays a wall; DB wake about +2 s |
-| G4 Files | **PASS** | presigned PUT/POST/multipart, 500 MiB, Range, CORS, expiry all verified; runtime-credential lifetime still being measured |
+| G4 Files | **PASS** | presigned PUT/POST/multipart, 500 MiB, Range, CORS, expiry all verified; a 12 h runtime-signed URL still worked after 2 h |
 | G5 Cost and limits | **desk estimate** (cannot be measured on Basic) | CDN-request ceiling is the risk for heartbeat traffic |
 | G6 Demo migration rehearsal | **PASS** | dump, restore, 21/21 tables match, professor and student click-through works |
 
@@ -313,7 +313,7 @@ the maximum validity is the remaining life of the runtime's credentials, whateve
 | Seek read from the middle of the 500 MiB object (presigned GET + `Range`) | PASS: HTTP 206, exact 8 MiB, correct `Content-Range` |
 | Bucket connected as an Amplify integration (`integration connect s3`, bring-your-own bucket) | PASS: after the next deploy the app gets `BUCKET_NAME` and `BUCKET_REGION` and a role policy for the bucket; nothing is created for us (the bucket stays ours, billed by S3) |
 | Presigning **from the deployed runtime's own credentials** | PASS: a route handler signed a PUT (uploaded 1 KiB, HTTP 200) and a GET with `expiresIn` 12 h. The credentials are temporary (they carry a session token) and the SDK does not expose their expiry |
-| Does the 12 h URL outlive the runtime credentials? | **Still being measured**: a URL issued at 15:51 UTC was re-fetched every 30 minutes. First re-check (+30 min): still HTTP 200. Result lines are appended under "Final results" below |
+| Does the 12 h URL outlive the runtime credentials? | **Not cut short within 2 h**: a URL issued by the deployed app was re-fetched every 30 minutes for 2 hours, 4 of 4 HTTP 200. The full 12 h was not measured |
 
 Verdict for G4: **PASS**. The only code that changes shape is the upload path in the browser (multipart needs a part list and ETags where Supabase's signed upload token took one request).
 
@@ -426,6 +426,6 @@ What would flip this to **go**: (a) Sam confirms on the console usage page that 
 ## Final results (appended at the end of the run)
 
 - Email: both messages arrived within about a minute, in the inbox, branded with the app name (see G2 part 2).
-- 12 h presigned URL re-check at +30 min: still valid. Later re-checks: not collected if the bucket is deleted before 17:51 UTC.
+- **12 h presigned URL issued by the deployed runtime (15:51 UTC): still valid at +30, +60, +90 and +120 minutes (4 of 4 HTTP 200).** So the runtime's temporary credentials do not cut a long-expiry URL short within 2 hours. Whether it survives the full 12 h was not measured.
 - Console usage numbers: not read.
 - Cleanup list: added when the resources are deleted.
