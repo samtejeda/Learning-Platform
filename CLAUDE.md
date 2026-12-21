@@ -36,7 +36,7 @@ This project is being built with a multi-agent, minimal-check-in workflow. See:
 
 - **Student** — watches lectures, submits assignments, takes exams, posts in forums
 - **Professor** — creates all course content, grades assignments and exams, views student progress
-- **Admin** — manages professors and students platform-wide, through the app itself, not the database. Exact feature set TBD, but the requirement is fixed: this app is meant to be sold or donated as an independent, self-hosted template for other institutions, each running their own deployment with no ongoing support from Sam — so admin must be real in-app tooling (role management, account oversight) before any redistribution, not a permanent "ask a developer to run SQL" situation. For Sam's own church deployment, SQL-based role promotion during build-out is fine and isn't blocking other work — see `PROGRESS.md`.
+- **Admin** — manages professors and students platform-wide, through the app itself, not the database. Exact feature set TBD, but the requirement is fixed: this app is meant to be sold or donated as an independent, self-hosted template for other institutions, each running their own deployment with no ongoing support from Sam — so admin must be real in-app tooling (role management, account oversight) before any redistribution, not a permanent "ask a developer to run SQL" situation. For Sam's own church deployment, SQL-based role promotion during build-out is fine and isn't blocking other work — see `PROGRESS.md`. **Schema only so far (migration 0013, 2026-12-18):** `users.status`, `admin_audit_log` and `organization_settings` exist as tables with no screens, actions or enforcement; a suspended account can still sign in. See Database Design Notes.
 
 All role checks happen **server-side only**. Never trust the client for permission decisions.
 
@@ -188,6 +188,9 @@ These come from explicit project requirements — do not compromise on them:
 
 Key tables to plan:
 - `users` (id, email, phone, role, created_at)
+- `users.status` (`active` | `suspended`, default `active`), `status_changed_at`, `status_changed_by` (migration 0013). **Not enforced anywhere yet: a suspended account can still sign in.** No reason column on purpose. Admin-only data: never select it into a student or professor DTO.
+- `admin_audit_log` (id, actor_id, target_user_id [both SET NULL], action [CHECK: role_changed | account_suspended | account_reactivated], from_value, to_value [lowercase short codes only, CHECK], created_at). Append-only by convention; admins only may read it; IDs and codes only, never emails, names or free text. Retention undecided, no purge job.
+- `organization_settings` (id [boolean, must be true: at most one row, seeded], organization_name, stripe_enabled [default false, nothing reads it yet], updated_at, updated_by [SET NULL]). Update it, never delete it.
 - `courses` (id, title, description, professor_id, syllabus_storage_path, syllabus_uploaded_at)
 - `enrollments` (student_id, course_id)
 - `lectures` (id, course_id, title, video_url, order, completion_threshold)

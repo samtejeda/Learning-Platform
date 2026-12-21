@@ -11,6 +11,7 @@ import {
   index,
   jsonb,
   check,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -54,19 +55,46 @@ export const videoSourceEnum = pgEnum("video_source", ["upload", "youtube"]);
 // application code never inserts here. `role` is mirrored into the JWT's
 // app_metadata by a trigger on this table.
 
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey(), // references auth.users(id)
-  email: text("email").unique(),
-  phone: text("phone").unique(),
-  role: userRoleEnum("role").notNull().default("student"),
-  fullName: text("full_name"),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-}).enableRLS();
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey(), // references auth.users(id)
+    email: text("email").unique(),
+    phone: text("phone").unique(),
+    role: userRoleEnum("role").notNull().default("student"),
+    fullName: text("full_name"),
+    // Account status (drizzle/0013). NOTHING ENFORCES THIS YET: a suspended
+    // account can still sign in and use everything. The column only records
+    // the decision; enforcement (sign-in, session checks, stream/progress
+    // routes) is a separate, later backend task. Do not build a screen that
+    // shows "suspended" as if it blocked the account until that exists. No
+    // free-text reason is stored on purpose (it could describe a minor).
+    // Not selected by any current query and must stay out of student/professor
+    // DTOs; read it only from admin-only data functions.
+    status: text("status").notNull().default("active"),
+    statusChangedAt: timestamp("status_changed_at", { withTimezone: true }),
+    // Who last changed `status`; SET NULL so the record outlives that account.
+    statusChangedBy: uuid("status_changed_by").references((): AnyPgColumn => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("users_status_check", sql`${t.status} in ('active', 'suspended')`),
+    // A recorded actor always has a time (SET NULL on the actor never breaks it).
+    check(
+      "users_status_changed_check",
+      sql`${t.statusChangedBy} is null or ${t.statusChangedAt} is not null`
+    ),
+    // For the admin "suspended accounts" list; active users (nearly all) are not indexed.
+    index("users_status_not_active_idx").on(t.status).where(sql`${t.status} <> 'active'`),
+  ]
+).enableRLS();
 
 // ─── Courses ──────────────────────────────────────────────────────────────────
 
@@ -681,6 +709,82 @@ export const rateLimitBuckets = pgTable("rate_limit_buckets", {
     .notNull()
     .defaultNow(),
 }).enableRLS();
+
+// ─── Admin audit log ──────────────────────────────────────────────────────────
+// What an admin did to an account (role or status change). READABLE BY ADMINS
+// ONLY, never by professors or students (Sam, 2026-12-18); nothing enforces
+// that yet because no read path exists. APPEND-ONLY BY CONVENTION: the data
+// layer must expose insert and select only, never update or delete. A database
+// trigger cannot block updates because the foreign keys' own SET NULL is an
+// UPDATE. Retention is undecided (privacy policy / lawyer review): no purge job.
+//
+// IDs and short codes ONLY (students may be minors): no emails, names, free
+// text or JSON. `from_value`/`to_value` are lowercase codes such as a role or
+// status ('student', 'active'); the CHECK rejects anything else. Both user
+// columns are SET NULL, so after an account is deleted its rows keep the
+// action and time but no longer say who it was. To add an action, replace the
+// CHECK in a new migration.
+export const adminAuditLog = pgTable(
+  "admin_audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    targetUserId: uuid("target_user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    fromValue: text("from_value"),
+    toValue: text("to_value"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      "admin_audit_log_action_check",
+      sql`${t.action} in ('role_changed', 'account_suspended', 'account_reactivated')`
+    ),
+    check(
+      "admin_audit_log_from_value_check",
+      sql`${t.fromValue} is null or ${t.fromValue} ~ '^[a-z0-9_]{1,32}$'`
+    ),
+    check(
+      "admin_audit_log_to_value_check",
+      sql`${t.toValue} is null or ${t.toValue} ~ '^[a-z0-9_]{1,32}$'`
+    ),
+    // Latest first (id breaks ties for stable paging).
+    index("admin_audit_log_created_idx").on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
+    // History of one account.
+    index("admin_audit_log_target_idx").on(t.targetUserId, t.createdAt.desc().nullsFirst()),
+    // What one admin did; also keeps the SET NULL on user delete off a full scan.
+    index("admin_audit_log_actor_idx").on(t.actorId, t.createdAt.desc().nullsFirst()),
+  ]
+).enableRLS();
+
+// ─── Organization settings ────────────────────────────────────────────────────
+// Exactly one row: `id` is a boolean primary key that must be true, so a second
+// row cannot exist. The migration seeds it; the data layer must UPDATE it and
+// never delete it (the database allows at most one row, it does not force
+// one). `updated_at` is not bumped automatically; the writer sets it.
+// `stripe_enabled` is only a switch: nothing reads it yet (Stripe is not
+// built). More switches are added as columns by later migrations.
+export const organizationSettings = pgTable(
+  "organization_settings",
+  {
+    id: boolean("id").primaryKey().default(true),
+    organizationName: text("organization_name").notNull(),
+    stripeEnabled: boolean("stripe_enabled").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    check("organization_settings_singleton", sql`${t.id}`),
+    check(
+      "organization_settings_name_check",
+      sql`char_length(btrim(${t.organizationName})) between 1 and 100`
+    ),
+  ]
+).enableRLS();
 
 // ─── Relations ────────────────────────────────────────────────────────────────
 
