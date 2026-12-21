@@ -4,18 +4,28 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "@aws-amplifygen3/auth-js/server";
 
+// With SPIKE_AMPLIFY=1 every request is gated here (session presence only); without it, only spike routes.
 export function isSpikePath(pathname: string): boolean {
-  return pathname.startsWith("/api/spike/") || pathname.startsWith("/spike-auth");
+  return (
+    process.env.SPIKE_AMPLIFY === "1" || pathname.startsWith("/api/spike/") || pathname.startsWith("/spike-auth")
+  );
 }
 
 export function spikeProxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
-  const open = pathname === "/api/spike/sign-in" || pathname.startsWith("/spike-auth");
+  const open =
+    pathname === "/api/spike/sign-in" ||
+    pathname === "/api/health" ||
+    pathname === "/login" ||
+    pathname.startsWith("/spike-auth");
   if (open) return NextResponse.next();
   const hasSession = !!getSessionCookie(request.headers.get("cookie") ?? "", {
     baseUrl: `${process.env.AMPLIFY_BACKEND_URL}/auth`,
     secureCookies: process.env.AMPLIFY_BACKEND_URL?.startsWith("https:") ?? false,
   });
+  if (!hasSession && !pathname.startsWith("/api/")) {
+    return NextResponse.redirect(new URL("/spike-auth", request.url), { headers: { "Cache-Control": "no-store" } });
+  }
   if (!hasSession) {
     return NextResponse.json(
       { error: { code: "unauthenticated", message: "Please sign in." } },

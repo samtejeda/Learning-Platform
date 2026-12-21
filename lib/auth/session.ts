@@ -35,6 +35,17 @@ export class AuthError extends Error {
  * wrong and we deny rather than auto-create).
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+  // SPIKE (do not merge): identity from Amplify's Better Auth session; role still read from our table.
+  if (process.env.SPIKE_AMPLIFY === "1") {
+    const { getSpikeUser } = await import("@/lib/spike-amplify/auth");
+    const s = await getSpikeUser();
+    if (!s) return null;
+    const r = await db.query.users.findFirst({
+      where: eq(users.id, s.appUserId),
+      columns: { id: true, role: true, fullName: true, email: true },
+    });
+    return r ?? null;
+  }
   const supabase = await createClient();
   const {
     data: { user },
