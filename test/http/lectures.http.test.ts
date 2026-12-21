@@ -8,7 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import { resetSeedData, SEED, seedUsers } from "@/test/seed";
 import { getCourseForStudent, insertCourse } from "@/lib/data/courses";
 import { inviteByEmail } from "@/lib/data/enrollments";
-import { insertLecture, markLectureUploaded, setLecturePublished } from "@/lib/data/lectures";
+import { insertLecture, insertYoutubeLecture, markLectureUploaded, setLecturePublished } from "@/lib/data/lectures";
 import { createLectureUploadUrl, lectureObjectPath, LECTURES_BUCKET, removeObjects } from "@/lib/storage";
 import { BASE_URL, client, signIn, type Http } from "./session";
 
@@ -17,12 +17,47 @@ import { BASE_URL, client, signIn, type Http } from "./session";
 // thing it can't do is play the video in a browser.
 
 const DURATION = 25;
+// Strings that exist only on the unpublished lectures. A student's request for a
+// draft must never contain any of them (see "a draft lecture's page" below).
+const DRAFT_TITLE = "Secret draft lecture";
+const DRAFT_DESCRIPTION = "Secret draft description";
+const YT_DRAFT_TITLE = "Secret YouTube draft";
+const YT_DRAFT_DESCRIPTION = "Secret YouTube description";
+const YT_DRAFT_VIDEO_ID = "zzDraftYT_1";
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+/** A page body with every id blanked, so two not-found responses can be compared. */
+const shape = (html: string) => html.replace(UUID, "<id>");
+
+/**
+ * Assert a page response is the app's not-found page.
+ *
+ * The status line can't be asserted as 404: signed-in pages stream under a
+ * loading.tsx (app/(student)/, app/(professor)/ and app/(admin)/ each have one), so
+ * Next sends "200" with the loading shell before the page runs and calls notFound().
+ * It then marks the stream with the 404 digest and a noindex tag, and the not-found
+ * screen replaces the shell. This has been so since the frontend branch (which added
+ * loading.tsx) merged on 2026-09-22; the test only passed on the backend branch, which
+ * had none.
+ * So the status may be 200 or 404, never an error, and the BODY is what proves
+ * "not found": the digest, the noindex tag and the not-found copy are present.
+ */
+async function expectNotFoundPage(res: Response, who: string): Promise<string> {
+  expect([200, 404], `${who}: status ${res.status}`).toContain(res.status);
+  const html = await res.text();
+  expect(html, `${who}: 404 digest`).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
+  expect(html, `${who}: noindex`).toMatch(/<meta name="robots" content="noindex"\/>/);
+  expect(html, `${who}: not-found copy`).toMatch(/We couldn(?:'|&#x27;|&#39;)t find that/);
+  return html;
+}
+
 const workdir = mkdtempSync(join(tmpdir(), "lp-http-"));
 
 describe("lectures over HTTP", () => {
   let courseId: string;
   let published: string;
   let draft: string;
+  let youtubeDraft: string;
   const paths: string[] = [];
   let signedOut: Http, prof: Http, otherProf: Http, student: Http, outsider: Http;
 
@@ -49,7 +84,7 @@ describe("lectures over HTTP", () => {
       auth: { persistSession: false },
     });
     const bytes = readFileSync(file);
-    for (const [title, publish] of [["Published lecture", true], ["Secret draft lecture", false]] as const) {
+    for (const [title, publish] of [["Published lecture", true], [DRAFT_TITLE, false]] as const) {
       const id = randomUUID();
       const path = lectureObjectPath(courseId, id, "video/mp4");
       const { token } = await createLectureUploadUrl(path);
@@ -57,7 +92,7 @@ describe("lectures over HTTP", () => {
         .from(LECTURES_BUCKET)
         .uploadToSignedUrl(path, token, new Blob([bytes], { type: "video/mp4" }), { contentType: "video/mp4" });
       expect(up.error).toBeNull();
-      await insertLecture({ id, courseId, title, description: null, videoStoragePath: path });
+      await insertLecture({ id, courseId, title, description: publish ? null : DRAFT_DESCRIPTION, videoStoragePath: path });
       await markLectureUploaded(id, DURATION);
       if (publish) {
         await setLecturePublished(id, true);
@@ -67,6 +102,17 @@ describe("lectures over HTTP", () => {
       }
       paths.push(path);
     }
+
+    // An unpublished YouTube lecture too: its id and source must not leak either.
+    youtubeDraft = randomUUID();
+    await insertYoutubeLecture({
+      id: youtubeDraft,
+      courseId,
+      title: YT_DRAFT_TITLE,
+      description: YT_DRAFT_DESCRIPTION,
+      youtubeVideoId: YT_DRAFT_VIDEO_ID,
+      durationSeconds: 100,
+    });
 
     const [pc, opc, sc, oc] = await Promise.all([
       signIn(SEED.profA.email),
@@ -172,36 +218,65 @@ describe("lectures over HTTP", () => {
     ]);
   });
 
-  it("pages: students see only published lectures; access rules hold at the page level", async () => {
+  it("course page: an enrolled student sees the published lecture and no draft", async () => {
     const course = await student.get(`/courses/${courseId}`);
     expect(course.status).toBe(200);
     const html = await course.text();
     expect(html).toContain("Published lecture");
     expect(html).toContain("Completed");
-    expect(html).not.toContain("Secret draft lecture");
-
+    for (const secret of [DRAFT_TITLE, YT_DRAFT_TITLE, DRAFT_DESCRIPTION, YT_DRAFT_DESCRIPTION, YT_DRAFT_VIDEO_ID]) {
+      expect(html, secret).not.toContain(secret);
+    }
     expect((await student.get(`/courses/${courseId}/lectures/${published}`)).status).toBe(200);
-    expect((await student.get(`/courses/${courseId}/lectures/${draft}`)).status).toBe(404);
-    expect((await outsider.get(`/courses/${courseId}`)).status).toBe(404);
-    // A lecture id under the wrong course id is a 404 too.
-    expect((await student.get(`/courses/${randomUUID()}/lectures/${published}`)).status).toBe(404);
+  });
 
-    // Role-prefixed surfaces (proxy gate 1 + layout gate 2).
+  it("a draft lecture's page, for an enrolled student, is the not-found page and says nothing about the draft", async () => {
+    // The same request for an id that doesn't exist at all: the reference "nothing here" response.
+    const unknown = shape(await expectNotFoundPage(await student.get(`/courses/${courseId}/lectures/${randomUUID()}`), "unknown id"));
+
+    for (const [what, id] of [["upload draft", draft], ["YouTube draft", youtubeDraft]] as const) {
+      const html = await expectNotFoundPage(await student.get(`/courses/${courseId}/lectures/${id}`), what);
+      // None of the draft's data is in the body, in any form.
+      for (const secret of [DRAFT_TITLE, YT_DRAFT_TITLE, DRAFT_DESCRIPTION, YT_DRAFT_DESCRIPTION, YT_DRAFT_VIDEO_ID, "video.mp4", `courses/${courseId}/lectures/`]) {
+        expect(html, `${what}: ${secret}`).not.toContain(secret);
+      }
+      expect(html, `${what}: video source`).not.toMatch(/youtube|video_?source|storage_?path/i);
+      // And it is the same page a nonexistent lecture gets, so a student can't tell "draft" from "no such lecture".
+      expect(shape(html), `${what} vs unknown id`).toBe(unknown);
+    }
+  });
+
+  it("other page access rules: outsider, wrong course and malformed ids are all the same not-found page", async () => {
+    await expectNotFoundPage(await outsider.get(`/courses/${courseId}`), "unenrolled student → course");
+    await expectNotFoundPage(await outsider.get(`/courses/${courseId}/lectures/${published}`), "unenrolled student → published lecture");
+    // A lecture id under the wrong course id.
+    await expectNotFoundPage(await student.get(`/courses/${randomUUID()}/lectures/${published}`), "wrong course id");
+    await expectNotFoundPage(await student.get(`/courses/${courseId}/lectures/not-a-uuid`), "malformed lecture id");
+    await expectNotFoundPage(await student.get(`/courses/not-a-uuid`), "malformed course id");
+  });
+
+  it("role-prefixed surfaces bounce a student (proxy gate 1)", async () => {
+    // Redirects are sent before any page renders, so these statuses are real.
     const bounced = await student.get("/professor");
     expect(bounced.status).toBe(307);
     expect(bounced.headers.get("location")).toContain("/dashboard");
     expect((await student.get("/admin")).status).toBe(307);
+  });
 
+  it("professor pages: the owner sees the draft; another professor gets not-found", async () => {
     const ownPage = await prof.get(`/professor/courses/${courseId}`);
     expect(ownPage.status).toBe(200);
     const ownHtml = await ownPage.text();
-    expect(ownHtml).toContain("Secret draft lecture");
+    expect(ownHtml).toContain(DRAFT_TITLE);
     expect(ownHtml).toContain("Draft");
     expect(ownHtml).toContain(SEED.student.email);
-    expect((await otherProf.get(`/professor/courses/${courseId}`)).status).toBe(404);
-    expect((await otherProf.get(`/professor/courses/${courseId}/edit`)).status).toBe(404);
-    expect((await otherProf.get(`/professor/lectures/${draft}/edit`)).status).toBe(404);
     expect((await prof.get(`/professor/lectures/${draft}/edit`)).status).toBe(200);
+
+    // The professor surface streams as well (status 200 with the 404 digest), so check the body.
+    for (const path of [`/professor/courses/${courseId}`, `/professor/courses/${courseId}/edit`, `/professor/lectures/${draft}/edit`]) {
+      const html = await expectNotFoundPage(await otherProf.get(path), `other professor → ${path}`);
+      expect(html, path).not.toContain(DRAFT_TITLE);
+    }
   });
 
   it("the server is reachable where these tests expect it", () => {
