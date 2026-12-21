@@ -190,8 +190,8 @@ Build log notes: pnpm 12 in the build image; a warning that `@sentry/server-runt
 Function timeout 60 s; middleware (proxy) timeout 10 s; memory up to 2,048 MB; request body 6 MB; package 512 MB; Node.js 24; one compute function for all routes; 50 deployments kept; at most 1 concurrent deployment on Basic.
 Not tested: the 60 s timeout itself.
 
-### Cold start
-(to be filled in after the app has been idle)
+### Cold start [verified]
+After 15 minutes idle, the first request that needed the compute function (a server action) took **2.43 s**; the next took **0.25 s**. So a cold start adds about **2.2 s** to the first request after an idle spell. A proxy-only redirect after the same idle stayed at about 0.18 s (proxy function, or still warm; not separated).
 
 ### Findings that matter beyond G1
 - **First deploy created a hidden shared role.** `AmplifyGen3ServiceRole` is account-level, not per app. Relevant to cleanup and to "one account per organization".
@@ -278,6 +278,32 @@ User object fields: `app_metadata, aud, created_at, email, emailVerified, email_
 - **hoisted pnpm layout leaves `tslib` unresolvable** for `@aws-crypto/sha256-js` (a dependency of the browser SDK). Adding `tslib` as a direct dependency fixes it. [verified-local]
 - **`next dev` rewrites `AGENTS.md`** with upgrade-reminder text during the spike; not committed.
 - The browser client defaults to token mode on a deployed backend (session stays in the browser); server code only sees a session if the app opts into a cookie or copies the backend cookie itself (our `sign-in` route does the latter).
+
+## G4: Files (S3), part 1 (run 2026-12-21 from a laptop with the account's temporary role credentials, [verified])
+
+Private bucket `<BUCKET>` in the same region: all four Block Public Access flags on, default encryption on (AES256), CORS for the app origin only,
+a 1-day lifecycle (expire objects; abort incomplete multipart uploads). Test script lives outside the repo; results:
+
+| Check | Result |
+|---|---|
+| Presigned PUT, content type and exact length signed | PASS: right type and length 200; another content type 403; a 3x larger body 403 |
+| Presigned POST with a policy (`content-length-range`, `Content-Type` equals) | PASS: within range 204; over the max **400 EntityTooLarge**; wrong type 403. This is the cleanest "enforced max size" for single-part uploads |
+| Multipart upload with server-presigned parts | PASS: three parts (5, 5, 2 MiB) accepted; a part URL used with a larger body refused (403); completed object has the summed size and the type from `CreateMultipartUpload`; abort works |
+| Enforcing a max size on multipart | **The server decides.** A part URL signs an exact `Content-Length`, so the server fixes the number and size of parts it will presign; a client cannot exceed that. Re-check the final size with `HeadObject` after completion and delete if it is over (a policy-style size range does not exist for multipart). A lifecycle rule aborts abandoned uploads |
+| Presigned GET: Range | PASS: `bytes=1000-1999` gives 206 with the right `Content-Range`; suffix ranges work |
+| Presigned GET: expiry | PASS: a 5 s URL answered 403 after 7 s |
+| Browser CORS | PASS: preflight from the app origin allowed; `ETag` is exposed (needed to complete a multipart upload from the browser); another origin gets no grant |
+| ~500 MB multipart | **Not run yet: waiting for Sam's OK** (small cost, but he asked to be asked first). The mechanism above is the same at any size |
+
+**Important limit of this test:** the URLs were signed with *temporary* credentials (about one hour). A presigned URL stops working when the credentials that signed it expire, so
+the maximum validity is the remaining life of the runtime's credentials, whatever `expiresIn` says. How long the deployed app's credentials last is tested in part 2 (see the runtime check below).
+
+### Cloudflare Worker cache (`workers/video-cdn`)
+- The Worker takes a request signed with our HMAC that carries the **origin URL** and the object path, checks that the origin host is the allowed one, and fetches 8 MiB chunks with `Range`, caching by **object path** (not by URL), so a changing signature does not defeat the cache.
+- **Mapping to S3: keep it.** Mint a presigned S3 GET URL as `originUrl` and set the allowed origin host to the bucket's host. S3 answers `206` with the same `Content-Range` shape. One change: S3 returns **403** (not 404) for a missing key or expired URL; the Worker only maps 404/400, so a 403 would surface as "bad upstream" 502.
+  Add a 403 mapping. [reasoned from the code and from the verified S3 behaviour; the Worker itself was not re-run against S3]
+- **Alternative: CloudFront in front of S3** (origin access control, signed URLs with a key pair). It caches on the path and ignores the signature parameters, and keeps everything inside one AWS account, but needs a distribution, a key group and key rotation per organization. It is billed separately from Amplify.
+- Cost note: **S3 storage, requests and egress are billed outside Amplify** at S3's own rates, and so is any CDN. Amplify's own data-transfer allowance covers only what Amplify's CDN serves (the app), not the bucket.
 
 ## Open items waiting on Sam
 
