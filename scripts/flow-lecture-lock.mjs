@@ -314,22 +314,34 @@ check((await blockedBlock.innerText()).includes("No one is waiting."), "professo
 check((await prof.getByText("waiting for you to unlock a lecture", { exact: false }).count()) === 0, "professor: the banner is gone");
 await shot(prof, "prof-unlocked-phone");
 
-// the same unlock with JAVASCRIPT OFF: put the student back to blocked first
+// The same unlock WITHOUT JavaScript. A JS-less browser cannot DISPLAY any page of this
+// app (React streams the page into hidden segments that only an inline script moves into
+// place: platform-wide, not specific to this screen; the roster's Remove forms are the same),
+// so this checks the contract at the HTML/HTTP level instead: the server-rendered HTML holds
+// the unlock form (inside a native <details>) with the server-action fields, and posting
+// exactly those fields, which is what a browser sends on submit, unlocks the student.
 await sql`delete from lecture_comprehension_unlocks where lecture_id = ${A} and student_id = ${s2}`;
 const noJs = await browser.newContext({ ...PHONE, javaScriptEnabled: false });
 await noJs.addCookies(JSON.parse(await readFile(".auth/prof.json", "utf8")));
-const pj = await noJs.newPage();
-await pj.goto(courseUrl, { waitUntil: "domcontentloaded" });
-const rowJ = pj.locator("#blocked-students li");
-check((await rowJ.count()) === 1, "no JS: the blocked row is listed again after resetting the unlock");
-await rowJ.locator("summary").click();
-check(await visible(rowJ.getByRole("button", { name: "Yes, unlock" })), "no JS: the native <details> opens the confirm step");
-await Promise.all([pj.waitForLoadState("domcontentloaded"), rowJ.getByRole("button", { name: "Yes, unlock" }).click()]);
-await pj.waitForTimeout(1500);
-await pj.goto(courseUrl, { waitUntil: "domcontentloaded" });
-check((await pj.locator("#blocked-students li").count()) === 0, "no JS: the form posted and the row left the list (no confirmation message, by design)");
+const html0 = await (await noJs.request.get(courseUrl)).text();
+const at = html0.indexOf("Yes, unlock");
+check(at > 0, "no JS: the server-rendered HTML contains the 'Yes, unlock' form again after resetting the unlock");
+const formStart = html0.lastIndexOf("<form", at);
+const formHtml = html0.slice(formStart, at);
+const decode = (v) => v.replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#x27;/g, "'");
+const fields = [...formHtml.matchAll(/<input type="hidden" name="([^"]*)"(?: value="([^"]*)")?\s*\/?>/g)].map((m) => [m[1], decode(m[2] ?? "")]);
+check(/method="POST"/.test(formHtml) && /encType="multipart\/form-data"/.test(formHtml), "no JS: it is a real multipart POST form");
+check(fields.some(([n]) => n.startsWith("$ACTION_REF")) && fields.some(([n, v]) => n.endsWith(":1") && v.includes(s2)), "no JS: the form carries the server-action reference and the bound lecture and student ids");
+check(/<details[^>]*>(?:(?!<\/details>).)*<summary/s.test(html0.slice(html0.lastIndexOf("<details", at), at)), "no JS: the form sits inside a native <details> with a <summary>");
+const posted = await noJs.request.post(courseUrl, {
+  multipart: Object.fromEntries(fields),
+  headers: { origin: new URL(BASE_URL).origin, referer: courseUrl },
+});
+check(posted.status() < 400, `no JS: posting the form's fields is accepted (HTTP ${posted.status()})`);
 const [{ n: unlocks }] = await sql`select count(*)::int as n from lecture_comprehension_unlocks where lecture_id = ${A} and student_id = ${s2}`;
 check(unlocks === 1, "no JS: exactly one unlock row was written for that student and lecture");
+const listed = await (await noJs.request.get(courseUrl)).text();
+check(!/Used both attempts on/.test(listed), "no JS: the next page load no longer lists the student (no confirmation message, by design)");
 await noJs.close();
 
 // ── Student 2 after the unlock ──────────────────────────────────────────────

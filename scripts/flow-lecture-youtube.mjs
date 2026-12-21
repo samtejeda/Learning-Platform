@@ -32,6 +32,7 @@
 // Requires .auth/prof.json and .auth/student.json from `pnpm auth-session`.
 // Takes about two minutes (a 24 second lecture is played in real time).
 import { chromium } from "@playwright/test";
+import postgres from "postgres";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -332,6 +333,17 @@ for (const k of [1, 2]) {
 check(true, "both YouTube lectures publish");
 
 // ── Student ─────────────────────────────────────────────────────────────────
+// Lecture A now has its question ON, so (since the lock backend) a student who has not
+// started lecture B would find it locked until they clear A. This flow is about the
+// YouTube player, not the lock, so the student is marked as having already started B
+// (the documented mid-course exemption: a progress row exists). flow-lecture-lock covers locks.
+{
+  const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
+  await sql`insert into lecture_progress (student_id, lecture_id, watched_seconds, completed)
+            select u.id, ${lectureB}, 0, false from public.users u where u.email = ${STUDENT_EMAIL}
+            on conflict do nothing`;
+  await sql.end();
+}
 const studentCtx = await ctx(".auth/student.json", PHONE);
 const student = await studentCtx.newPage();
 const lectureUrl = (id) => `${BASE_URL}/courses/${courseId}/lectures/${id}`;
