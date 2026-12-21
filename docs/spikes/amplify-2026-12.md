@@ -19,7 +19,7 @@ Most findings below are [verified] against a real preview deployment, a real clo
 |---|---|---|
 | Step 0 prep | done | docs read, CLI logged in, account inventory clean |
 | G1 Hosting | **PASS with one required workaround** | `nodeLinker: hoisted` needed for the `proxy.ts` packager; cold start about +2.2 s |
-| G2 Auth | **PASS, with a gap (phone OTP) and one UNVERIFIED (real email delivery, waiting on Sam's inbox)** | role must live in our own table; mapping column replaces the trigger |
+| G2 Auth | **PASS, with a gap (phone OTP); email delivery verified, cloud reset-link completion not run** | role must live in our own table; mapping column replaces the trigger |
 | G3 Database | **PASS** | Drizzle + postgres.js work; baseline plan works; forward migrations work; Data API stays a wall; DB wake about +2 s |
 | G4 Files | **PASS** | presigned PUT/POST/multipart, 500 MiB, Range, CORS, expiry all verified; runtime-credential lifetime still being measured |
 | G5 Cost and limits | **desk estimate** (cannot be measured on Basic) | CDN-request ceiling is the risk for heartbeat traffic |
@@ -340,7 +340,7 @@ Verdict for G4: **PASS**. The only code that changes shape is the upload path in
 | Accounts created by an operator (`backend user create --email-verified`, password on stdin) | **PASS**: the account works at once, no email is sent. This is the **account-mapping path for migration** |
 | Same chain for pages (three gates) | **PASS** in G6: a student sent to `/professor` and `/admin` is bounced by the layout (gate 2), a professor sent to `/admin` too, signed out goes to the sign-in page from the proxy |
 | Sign-up and reset-request against the cloud backend with a real address | Both accepted (HTTP 200). The reset response is the same whether or not the address exists (no account enumeration). The new user object carries `role: "user"` and `banned`, `banReason`, `banExpires` fields: a **possible home for our `users.status` suspension** (unverified, not tested) |
-| **Real email delivery from the shared sender** | **UNVERIFIED.** Two emails were sent to an address Sam provided (confirmation at about 16:19:56 UTC, reset at about 16:20:12 UTC). I cannot read his inbox; his report (arrived? how long? sender and subject? spam folder? link host?) goes under "Final results". No recipient-verification step was required to *send*, so the SES-sandbox-style restriction did not show up at the API; whether delivery has one is the open point |
+| **Real email delivery from the shared sender** | **PASS for delivery [verified by Sam]**: both emails (sign-up confirmation, password reset) arrived at a real mailbox from the shared sender; no recipient-verification step was needed. Sam did not report latency, sender address or spam-folder placement (**unknown**). The reset link opened on our own origin (the `redirectTo` was honoured). The page shown was the spike sign-in page, because the spike proxy redirects signed-out requests to paths it does not list as open, and the redirect dropped the token: so **completing a reset through the cloud link was not tested** (it was tested against the local backend, G2 part 1) |
 
 ## G6: Demo migration rehearsal (run 2026-12-21) [verified]
 
@@ -425,4 +425,7 @@ What would flip this to **go**: (a) Sam confirms on the console usage page that 
 
 ## Final results (appended at the end of the run)
 
-(pending: email delivery report from Sam; 12 h URL re-checks; console usage numbers; cleanup list)
+- Email: both messages arrived (see G2 part 2).
+- 12 h presigned URL re-check at +30 min: still valid. Later re-checks: not collected if the bucket is deleted before 17:51 UTC.
+- Console usage numbers: not read.
+- Cleanup list: added when the resources are deleted.
