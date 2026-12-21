@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { actAs } from "@/test/setup-integration";
 import { resetSeedData, SEED, seedUsers } from "@/test/seed";
 import { db } from "@/lib/db";
@@ -69,6 +69,10 @@ const hasNoKey = (v: unknown) => {
   expect(keys).not.toContain("correct_option");
   expect(keys).not.toContain("answer");
 };
+
+/** Attempts recorded for the given lectures only: the shared database also holds real rows. */
+const attemptsFor = (lectureIds: string[]) =>
+  db.select().from(lectureComprehensionAttempts).where(inArray(lectureComprehensionAttempts.lectureId, lectureIds));
 
 let courseId: string;
 let n = 0;
@@ -286,8 +290,8 @@ describe("comprehension question: student route", () => {
     expect(await getComprehensionForStudent(twoQ, SEED.student2.id)).toBeNull();
     expect(await getComprehensionForStudent(draftLecture, SEED.student.id)).toBeNull();
     expect(await getComprehensionForStudent(off, SEED.student.id)).toBeNull();
-    // Nothing was recorded for any refused call.
-    expect(await db.select().from(lectureComprehensionAttempts)).toHaveLength(0);
+    // Nothing was recorded for any refused call (scoped to this test's own lectures).
+    expect(await attemptsFor([twoQ, draftLecture, disabled, off])).toHaveLength(0);
   });
 
   it("cannot be answered before the lecture is completed, and the question isn't shown yet", async () => {
@@ -297,7 +301,7 @@ describe("comprehension question: student route", () => {
     const res = await answer(twoQ, { selectedOption: 2 });
     expect(res.status).toBe(409);
     expect((await res.json()).error.code).toBe("not_completed");
-    expect(await db.select().from(lectureComprehensionAttempts)).toHaveLength(0);
+    expect(await attemptsFor([twoQ])).toHaveLength(0);
   });
 
   it("first-attempt success passes, and no key reaches the student", async () => {
