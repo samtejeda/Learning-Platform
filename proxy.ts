@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isSpikePath, spikeProxy } from "@/lib/spike-amplify/proxy";
 import {
   canAccessPath,
   homeForRole,
@@ -21,6 +22,9 @@ import {
 // pages, actions, and route handlers re-check identity and role against the
 // database via lib/auth/session.ts, and data functions enforce ownership.
 export async function proxy(request: NextRequest) {
+  // SPIKE (do not merge): Amplify auth routes bypass the Supabase flow below.
+  if (isSpikePath(request.nextUrl.pathname)) return spikeProxy(request);
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
