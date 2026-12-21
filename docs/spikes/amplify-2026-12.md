@@ -11,19 +11,19 @@ Status legend: **PASS** / **FAIL** / **UNKNOWN**. Every claim is tagged:
 - **[verified]** observed in a real Amplify project during this spike
 - **[unverified]** a guess or an inference; do not rely on it
 
-Nothing below is [verified] yet. Step 0 is a documentation read only.
+Most findings below are [verified] against a real preview deployment, a real cloud backend and a real S3 bucket in one account (region Ohio, Basic plan). **Pro and Pro Plus behaviour was not run** (stay-on-Basic rule), so everything about those plans is [docs] or [unverified].
 
 ## Gate status
 
 | Gate | Status | Notes |
 |---|---|---|
 | Step 0 prep | done | docs read, CLI logged in, account inventory clean |
-| G1 Hosting | **PASS with one required workaround** (cold start still to measure) | see G1 section |
-| G2 Auth | not started | |
-| G3 Database | not started | |
-| G4 Files | not started | |
-| G5 Cost and limits | not started (desk model drafted below) | |
-| G6 Demo migration rehearsal | not started | |
+| G1 Hosting | **PASS with one required workaround** | `nodeLinker: hoisted` needed for the `proxy.ts` packager; cold start about +2.2 s |
+| G2 Auth | **PASS, with a gap (phone OTP) and one UNVERIFIED (real email delivery, waiting on Sam's inbox)** | role must live in our own table; mapping column replaces the trigger |
+| G3 Database | **PASS** | Drizzle + postgres.js work; baseline plan works; forward migrations work; Data API stays a wall; DB wake about +2 s |
+| G4 Files | **PASS** | presigned PUT/POST/multipart, 500 MiB, Range, CORS, expiry all verified; runtime-credential lifetime still being measured |
+| G5 Cost and limits | **desk estimate** (cannot be measured on Basic) | CDN-request ceiling is the risk for heartbeat traffic |
+| G6 Demo migration rehearsal | **PASS** | dump, restore, 21/21 tables match, professor and student click-through works |
 
 ## Step 0: what the docs say (all [docs], read 2026-12-18)
 
@@ -305,11 +305,124 @@ the maximum validity is the remaining life of the runtime's credentials, whateve
 - **Alternative: CloudFront in front of S3** (origin access control, signed URLs with a key pair). It caches on the path and ignores the signature parameters, and keeps everything inside one AWS account, but needs a distribution, a key group and key rotation per organization. It is billed separately from Amplify.
 - Cost note: **S3 storage, requests and egress are billed outside Amplify** at S3's own rates, and so is any CDN. Amplify's own data-transfer allowance covers only what Amplify's CDN serves (the app), not the bucket.
 
-## Open items waiting on Sam
+## G4: Files (S3), part 2 (run 2026-12-21)
 
-- Read the Amplify usage page in the console after G1 builds (CLI does not show compute usage).
+| Check | Result |
+|---|---|
+| **~500 MiB multipart** from a laptop: 8 server-presigned parts (7 x 64 MiB + 52 MiB), 4 in parallel | **PASS**: object is exactly 524,288,000 bytes with the signed content type, in 77 s (about 6.5 MiB/s on this connection); checked against a 600 MiB server-side cap with `HeadObject`; deleted afterwards |
+| Seek read from the middle of the 500 MiB object (presigned GET + `Range`) | PASS: HTTP 206, exact 8 MiB, correct `Content-Range` |
+| Bucket connected as an Amplify integration (`integration connect s3`, bring-your-own bucket) | PASS: after the next deploy the app gets `BUCKET_NAME` and `BUCKET_REGION` and a role policy for the bucket; nothing is created for us (the bucket stays ours, billed by S3) |
+| Presigning **from the deployed runtime's own credentials** | PASS: a route handler signed a PUT (uploaded 1 KiB, HTTP 200) and a GET with `expiresIn` 12 h. The credentials are temporary (they carry a session token) and the SDK does not expose their expiry |
+| Does the 12 h URL outlive the runtime credentials? | **Still being measured**: a URL issued at 15:51 UTC was re-fetched every 30 minutes. First re-check (+30 min): still HTTP 200. Result lines are appended under "Final results" below |
 
-## Report sections still to write
+Verdict for G4: **PASS**. The only code that changes shape is the upload path in the browser (multipart needs a part list and ETags where Supabase's signed upload token took one request).
 
-Per-gate evidence, migration task list (S/M/L + risks), monthly cost estimate, what breaks
-the self-hosting model, recommendation.
+## G3: Database, part 2 (cloud, Basic plan, run 2026-12-21) [verified]
+
+| Question | Finding |
+|---|---|
+| Connection | Direct, TLS on (certificate chain is the normal Amazon one), Postgres 17.9, logs in as `amplify_admin` (owns our tables, bypasses RLS). The password is a short-lived token minted by `@aws-amplifygen3/db-js`; no `DATABASE_URL` exists. `lib/db/index.ts` changed only by building the client from the connector's options (a top-level `await`) behind a flag |
+| Pooling | **No external pooler.** The connector defaults to a pool of 5, 30 s idle timeout, 15 s connect timeout, and refreshes the token 60 s before expiry. Our existing `max: 5` per instance maps one to one. `SHOW max_connections` reports 2000, but the docs list **150 direct connections at 1 BCU** (800 at 4 BCU) and 20 new connections per second per branch [docs]; which one binds was not tested |
+| Prepared statements | **Work** (the connection held 4 to 32 prepared statements). The app's `prepare: false`, which exists only for Supavisor's transaction mode, is no longer needed |
+| Concurrency timing | 30 parallel 50 ms queries on a **cold** pool: 1.3 s (opening 5 TLS connections); on a **warm** pool: 305 to 350 ms (ideal for pool 5 is 300 ms) |
+| **Wake after idle (Basic)** | Compute kept warm with health pings, database untouched for about 8 minutes: first database request **2.21 s** against 0.26 s warm (**about +2 s**). Everything cold (compute and database asleep 7 minutes): **5.04 s** against 0.37 s. So the first student after a quiet spell waits about 2 to 5 s once |
+| What Pro does | The docs describe the 5-minute sleep for every plan and show **no always-on or minimum-capacity setting** [docs, not run on Pro]. What differs on Pro is allowances, 7-day PITR, and no 7-day idle pause of the backend (that pause is Basic-only) |
+| Forward migrations through the real pipeline | **PASS.** Deploy applied migration 0013 from an unmerged feature branch as a fourth file: "1 applied, 3 skipped" (4.8 s; the first deploy with a backend took 22 s). The platform auto-enables RLS on new tables and prints a notice |
+| Data API as a wall in the cloud | **PASS.** On all 21 public tables: `anon` 0 tables with any privilege, `authenticated` 0, `service_role` 21 (that role only works with AWS-signed requests). RLS is on for 21 of 21. Lint reports `no_api_grant` for every table, as wanted. Note that a leak of the app role's AWS credentials would reach the Data API as `service_role`, which bypasses RLS |
+| Backups | PITR: none on Basic, 7 days Pro, 14 days Pro Plus [docs]; `backend restore` restores production into a new branch [docs]. **Not run** (Basic) |
+
+## G2: Auth, part 2 (cloud, run 2026-12-21)
+
+| Check | Result |
+|---|---|
+| Sign-in through our own server route against the cloud backend | **PASS**: HTTP 200, cookie `__Host-amplifygen3.session_token` (HttpOnly, Secure, SameSite=Lax, Path=/, 7 days) |
+| Session visible in `proxy.ts` (presence) and in a route handler (validation) | **PASS**: signed out gets JSON 401 from the proxy; with the cookie, `getUser()` in the handler resolves and our role comes from our table |
+| Accounts created by an operator (`backend user create --email-verified`, password on stdin) | **PASS**: the account works at once, no email is sent. This is the **account-mapping path for migration** |
+| Same chain for pages (three gates) | **PASS** in G6: a student sent to `/professor` and `/admin` is bounced by the layout (gate 2), a professor sent to `/admin` too, signed out goes to the sign-in page from the proxy |
+| Sign-up and reset-request against the cloud backend with a real address | Both accepted (HTTP 200). The reset response is the same whether or not the address exists (no account enumeration). The new user object carries `role: "user"` and `banned`, `banReason`, `banExpires` fields: a **possible home for our `users.status` suspension** (unverified, not tested) |
+| **Real email delivery from the shared sender** | **UNVERIFIED.** Two emails were sent to an address Sam provided (confirmation at about 16:19:56 UTC, reset at about 16:20:12 UTC). I cannot read his inbox; his report (arrived? how long? sender and subject? spam folder? link host?) goes under "Final results". No recipient-verification step was required to *send*, so the SES-sandbox-style restriction did not show up at the API; whether delivery has one is the open point |
+
+## G6: Demo migration rehearsal (run 2026-12-21) [verified]
+
+Source: Sam's throwaway **dev** Supabase project (Sam confirmed it is not production). Target: the spike's cloud backend, preview environment. Nothing was written to Supabase: `pg_dump` ran in a Docker `postgres:17` container with `default_transaction_read_only=on`, public schema only, the connection string read from `.env.local` into an environment variable and never printed.
+
+Steps, in order:
+1. Dump public schema (schema-only and data-only, `--no-owner --no-privileges`): 21 tables, 8 users, 19 lectures, 11 enrollments, and so on (counts only; contents were not displayed).
+2. Target schema: the committed baseline plus three more migrations (grants and invitation trigger, `auth_user_id` column, and 0013 from another branch), applied by `aws amplifygen3 deploy`. **The dev database was ahead of this branch** (0013 from an unmerged feature branch), which is a realistic test: the schema had to be brought forward first.
+3. Restore: `aws amplifygen3 db token` gives a URL; `psql -1` (single transaction) loads the data dump. Two real-world details: **(a)** a data restore needs the user triggers off on `users` (it fires the invitation trigger); `amplify_admin` owns the table so `ALTER TABLE ... DISABLE TRIGGER USER` works without superuser (it is not one); **(b)** a migration that **seeds a row** (0013's `organization_settings`) collides with the restored copy, so the seed row is truncated first. In a real cutover: restore into the empty schema, then apply seed-style migrations.
+4. TLS gotcha: the URL ends `sslrootcert=system`, and the stock `postgres:17` image has no system CA bundle, so verification failed. Fixed without weakening it by giving psql Amazon Root CA 1 from the Mac's trust store (fingerprint checked).
+5. Verification: **21 of 21 tables have identical row counts** (users has one extra, the earlier cloud test account). Schema diff against Supabase's public schema shows only: the three Supabase-only functions (`handle_new_auth_user`, `sync_auth_user_contact`, `sync_user_role_claim`) and the JWT-role trigger (all dropped on purpose), our new `auth_user_id`, and column order (Supabase added some columns later with `ALTER`).
+6. Account mapping: restored rows have no auth account. For each person: create the sign-in account by email (operator CLI `backend user create --email-verified`, or an emailed reset link), then the first sign-in links it (`auth_user_id`) by **verified email** and keeps the existing role and enrollments. Passwords cannot be imported [docs], so every migrated person sets a new one. Done for a synthetic professor and a synthetic student (`example.test` addresses; the rows with real-looking addresses were left unlinked).
+7. **Click-through on the live preview** (needed a flag-gated shim in `lib/auth/session.ts`, `lib/db/index.ts` and the spike proxy, about 25 lines):
+   - Student: `/dashboard` ("My courses", 7 enrolled), a course page, three lecture pages: all 200.
+   - Professor: `/professor`, a course page, lecture edit pages, course edit: all 200 with the restored data.
+   - Role gates: student to `/professor` and `/admin` gets 307 to `/dashboard`; professor to `/admin` gets 307 to `/professor`; signed out goes to the sign-in page.
+   - A student opening a course they are **not** enrolled in gets HTTP 200 with Next's not-found fallback (`NEXT_HTTP_ERROR_FALLBACK;404`, `noindex`); no title, no lecture links in the body. The 200 status is Next's streaming behaviour, not a data leak. [on Vercel the same is expected, not re-run]
+   - Not covered: playing lecture video (restored lectures point at objects that live in Supabase Storage; objects would have to be copied to S3 and the stream route switched, see task list).
+
+## G5: Cost and limits (desk model; Basic cannot show Pro behaviour)
+
+**Measured:** all my testing (builds, dozens of requests, a cold wake, a 30-query burst) consumed **0.00 BCU-hours** on the backend. Compute vCPU-hours and GB-hours are visible only on the console's usage page (not in the CLI).
+
+**Model.** 50 students watching at the same time, one progress ping every 10 s: 360 pings per student-hour, 5 requests per second at peak. Per ping (estimates, to be checked on a real usage page): 0.4 s wall time (measured warm round trips were 0.26 to 0.37 s), 1 GB memory billed, 30% of wall time as CPU. Pages and API calls add about 25%.
+
+| | A: 2,000 student-hours a month | B: 6,000 student-hours a month |
+|---|---|---|
+| Pings | 0.72 M | 2.16 M |
+| CDN requests (pings + 25%) | about 0.9 M | about 2.7 M |
+| Compute memory | 80 GB-h (Pro allows 1,000) | 240 GB-h |
+| Compute CPU | 24 vCPU-h (Pro allows 100) | 72 vCPU-h |
+| Backend compute (50 concurrent is about 35 small queries a second, so 0.5 to 1 BCU while awake) | about 60 BCU-h (Pro pools 300) | about 270 BCU-h |
+| Plan that fits | **Pro, $20** (CDN requests 90% of 1 M) | **Pro Plus, $45** (Pro would pass 1 M and be stopped at 3 M) |
+| S3 (100 GB catalog, cache misses only) + SES + CloudWatch | about $3 to 6 | about $5 to 10 |
+| **Monthly total** | **about $25** | **about $50 to 55** |
+| Today's stack (Vercel Pro + Supabase Pro, from PROGRESS.md) | about $45 | about $45 plus Supabase egress overage if the Worker cache misses |
+
+**Per account or per app:** allowances are **per AWS account and pooled** across the account's apps and backends (Basic's 100 BCU-hours is per backend, with 2 backends per account) [docs]. When one backend runs out, Amplify pauses **every branch** of that backend, so a busy preview environment can pause production if they share a backend [docs].
+
+**What happens past a Pro allowance** [docs]:
+- **Compute (vCPU or memory):** server-side compute pauses until the allowance resets; with overage on it bills $0.12 per vCPU-h and $0.0159 per GB-h up to a cap you set.
+- **Backend compute:** the backend pauses and **stays paused until a person runs `aws amplifygen3 backend resume`** (takes minutes); overage is $0.10 per BCU-h.
+- **CDN requests and data transfer: no overage rate at all.** Amplify **stops serving the site** at 3 M requests or 3 TB in a billing cycle on Pro (or if usage stays over 1 M for three cycles in a row). Money does not fix this; only a bigger plan does. A heartbeat design (a request every 10 s per viewer) is the thing most likely to hit this.
+
+## Migration task list (sizes: S under a day, M a few days, L about a week or more)
+
+| # | Task | Size | Risks |
+|---|---|---|---|
+| 1 | Hosting and pipeline: `amplify.jsonc`, adapter build, `nodeLinker: hoisted`, env vars (4 KB total), `.amplifyignore`, CI deploys by CLI | M | Git-push deploy and source-map upload **unverified**; Basic allows 1 concurrent deployment |
+| 2 | Auth swap: login, register, reset, resend, update-password pages and actions, `/api/auth/callback`, `lib/auth/session.ts`, `proxy.ts` gate 1 (presence only), `lib/supabase/*` | L | New product; no phone OTP; password reset and confirmation email branding and limits need custom SMTP (SES) and its sandbox/domain steps |
+| 3 | Account mapping: `auth_user_id`, link-by-verified-email logic, email-change sync (replaces `sync_auth_user_contact`), suspension (`users.status` is not enforced today; the auth user has `banned` fields, untested) | M | Linking must never trust an unverified email |
+| 4 | Database driver and migrations: `lib/db/index.ts` (connector, async), drop pooler logic and `prepare: false`; re-baseline `drizzle/` into `migrations/` with timestamp names and a workflow (generate, copy); drop Supabase-only SQL (0002 default privileges, 0003, 0006 storage, 0007 bucket) | M | `drizzle-kit push`/`migrate` not usable; a 14-digit-timestamp convention to keep in sync with drizzle's journal |
+| 5 | Storage: replace `lib/storage` (Supabase signed upload tokens and service role) with S3 presigned and multipart uploads for lectures, syllabus, materials and assignments; browser upload code; delete service-role key use | L | Multipart needs part sizing, ETag collection, abort and lifecycle rules; max size enforced by the server for multipart |
+| 6 | Video CDN: point the Cloudflare Worker at presigned S3 URLs (origin host allowlist, map S3's 403 as "not found/expired"), or move to CloudFront signed URLs | M | Worker free plan has its own request ceiling (already known); CloudFront adds key rotation per organization |
+| 7 | Backups and restore drills: replace `scripts/backup` (Supabase pooler) with `db token` dumps plus PITR on Pro; update `docs/RUNBOOK.md` | M | PITR untested; encrypted offsite dump still needed |
+| 8 | Data and object cutover runbook (G6 steps, copy Storage objects to S3, re-link accounts, password reset wave) | M | Throwaway data only today; real cutover is a person-by-person password reset |
+| 9 | Heartbeat load: reduce the number of requests that pass through the CDN (longer ping interval within the 20 s segment rule, or batching) | S to M | Touches anti-scrub constants (`lib/progress/policy.ts`); Sam decides |
+| 10 | Tests and audit: integration harness (`test/`), health probes, re-score the 13 audit checklists, RUNBOOK and API.md updates | M | |
+
+Rough total: **4 to 6 weeks of one builder's time** [estimate].
+
+## What breaks the "each organization self-hosts on its own accounts" model
+
+- **One AWS account per organization is mandatory** (allowances, the account-level shared service role, region restrictions, billing all attach to the account). Today's template needs four accounts (Vercel, Supabase, Cloudflare, GitHub); this one needs AWS plus GitHub, but **AWS onboarding is heavier**: I needed an IAM user, a custom policy, a CLI sign-in and an organization policy check before the first deploy, and the console's account and sign-in screens confused even an administrator.
+- **Production needs Pro or Pro Plus** (Basic pauses its backend after 7 idle days and has no PITR). Every organization pays at least $20 a month before S3.
+- **Someone must watch allowances and run `backend resume`** after a pause; an organization with no operator can be offline until someone does it. CDN-request and transfer overage cannot be bought.
+- **Regions:** SSR and backends exist only in 10 regions; an organization elsewhere (or with a region policy) may not be able to use it.
+- **No phone OTP**, so the "forgot password" fallback through SMS goes away for every organization.
+- **S3, CloudFront, SES and CloudWatch are billed outside Amplify** and each has its own setup (SES production access request for real email volume).
+- **The platform is weeks old** (generation 3 launched 2026-11-30 per Sam); a template shipped to organizations inherits breaking changes with nobody from our side supporting them.
+- **Upside:** one console, one bill, no third-party CDN account if CloudFront replaces the Worker, and one place for logs.
+
+## Recommendation: **wait about 3 months, then re-run G1, G2 email, G4 on Pro**
+
+Technically, the gates pass: hosting, auth, database, files and a full demo migration all worked, with a handful of workarounds and one real gap (phone OTP). That makes "no-go" the wrong call. But I would not move now, for four reasons:
+1. **The CDN-request hard stop.** Our progress heartbeat alone is 0.7 M to 2.2 M requests a month at 50 concurrent students, against 1 M on Pro, and exceeding it **stops the site** with no way to pay. The plan that fits at the busy end is Pro Plus ($45), which erases the price advantage. Whether pings count as "CDN requests" is **[unverified]**: needs a Pro month or the console usage page.
+2. **Operations that need a person.** A paused backend stays paused until someone runs a CLI command; that is hard for self-hosting organizations with no operator.
+3. **Weeks-old product** and a packaging workaround (`nodeLinker: hoisted`); error messages and limits are still moving.
+4. **Largest cost is in auth and storage (tasks 2 and 5), not in the database.** Doing them before launch is cheapest, but doing them twice (if Amplify changes) is not.
+
+What would flip this to **go**: (a) Sam confirms on the console usage page that pings count as CDN requests at a rate we can live with, or accepts Pro Plus or a longer ping interval; (b) real email delivery from the shared sender works (or SES custom SMTP is acceptable); (c) a short Pro-plan re-test of the pause and resume path. If a launch date forces a decision now, the migration is cheaper today than it will ever be (no real data), and I would take tasks 4, 5 and 6 first because they carry no auth risk.
+
+## Final results (appended at the end of the run)
+
+(pending: email delivery report from Sam; 12 h URL re-checks; console usage numbers; cleanup list)
