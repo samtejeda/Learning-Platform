@@ -340,7 +340,7 @@ Verdict for G4: **PASS**. The only code that changes shape is the upload path in
 | Accounts created by an operator (`backend user create --email-verified`, password on stdin) | **PASS**: the account works at once, no email is sent. This is the **account-mapping path for migration** |
 | Same chain for pages (three gates) | **PASS** in G6: a student sent to `/professor` and `/admin` is bounced by the layout (gate 2), a professor sent to `/admin` too, signed out goes to the sign-in page from the proxy |
 | Sign-up and reset-request against the cloud backend with a real address | Both accepted (HTTP 200). The reset response is the same whether or not the address exists (no account enumeration). The new user object carries `role: "user"` and `banned`, `banReason`, `banExpires` fields: a **possible home for our `users.status` suspension** (unverified, not tested) |
-| **Real email delivery from the shared sender** | **PASS for delivery [verified by Sam]**: both emails (sign-up confirmation, password reset) arrived at a real mailbox from the shared sender; no recipient-verification step was needed. Sam did not report latency, sender address or spam-folder placement (**unknown**). The reset link opened on our own origin (the `redirectTo` was honoured). The page shown was the spike sign-in page, because the spike proxy redirects signed-out requests to paths it does not list as open, and the redirect dropped the token: so **completing a reset through the cloud link was not tested** (it was tested against the local backend, G2 part 1) |
+| **Real email delivery from the shared sender** | **PASS for delivery [verified by Sam]**: both emails (sign-up confirmation, password reset) arrived at a real mailbox from the shared sender; no recipient-verification step was needed. Sam's report: confirmation shown at 11:19 and reset at 11:20 Eastern (16:19 and 16:20 UTC), against send times of 16:19:56 and 16:20:12 UTC, so **each arrived within about a minute** (minute resolution); both in the **main inbox, not spam**; branded with the configured app name ("Spike Academy"); subject lines as expected. The sender's address was not reported (**unknown**). The reset link opened on our own origin (the `redirectTo` was honoured). The page shown was the spike sign-in page, because the spike proxy redirects signed-out requests to paths it does not list as open, and the redirect dropped the token: so **completing a reset through the cloud link was not tested** (it was tested against the local backend, G2 part 1) |
 
 ## G6: Demo migration rehearsal (run 2026-12-21) [verified]
 
@@ -425,7 +425,7 @@ What would flip this to **go**: (a) Sam confirms on the console usage page that 
 
 ## Final results (appended at the end of the run)
 
-- Email: both messages arrived (see G2 part 2).
+- Email: both messages arrived within about a minute, in the inbox, branded with the app name (see G2 part 2).
 - 12 h presigned URL re-check at +30 min: still valid. Later re-checks: not collected if the bucket is deleted before 17:51 UTC.
 - Console usage numbers: not read.
 - Cleanup list: added when the resources are deleted.
