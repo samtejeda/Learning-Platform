@@ -88,8 +88,8 @@ async function complete(lectureId: string, studentId: string) {
 async function ready(fields: Record<string, string>) {
   const id = await newLecture();
   actAs(SEED.profA.id);
-  expect(await save(id, fields)).toEqual({ success: "Comprehension question saved." });
-  expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+  expect(await save(id, fields)).toEqual({ success: "Quick check question saved." });
+  expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
   return id;
 }
 
@@ -132,8 +132,8 @@ describe("comprehension question: professor actions", () => {
   it("an admin may manage any course's question", async () => {
     const id = await newLecture();
     actAs(SEED.admin.id);
-    expect(await save(id, q(1))).toEqual({ success: "Comprehension question saved." });
-    expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+    expect(await save(id, q(1))).toEqual({ success: "Quick check question saved." });
+    expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
   });
 
   it("drafts may be incomplete, but enabling needs both languages", async () => {
@@ -141,7 +141,7 @@ describe("comprehension question: professor actions", () => {
     actAs(SEED.profA.id);
     // Spanish only: fine as a draft.
     expect(await save(id, { q1PromptEs: "Question 1 (es)", q1OptionsEs: "Option A\nOption B\nOption C", q1Correct: "0" })).toEqual({
-      success: "Comprehension question saved.",
+      success: "Quick check question saved.",
     });
     const refused = await enableLectureComprehension(id);
     expect(refused?.error).toMatch(/isn't complete/);
@@ -149,7 +149,7 @@ describe("comprehension question: professor actions", () => {
     expect((await getOwnedComprehension(id, A))!.enabled).toBe(false);
     // Complete both languages: enabling now works.
     await save(id, q(1));
-    expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+    expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
     expect((await getOwnedComprehension(id, A))!.enabled).toBe(true);
     expect((await listLecturesForProfessor(courseId)).find((l) => l.id === id)!.comprehensionEnabled).toBe(true);
   });
@@ -165,13 +165,13 @@ describe("comprehension question: professor actions", () => {
 
   it("turning it off keeps the written question; turning it on again loses nothing", async () => {
     const id = await ready({ ...q(1), ...q(2, "0") });
-    expect(await disableLectureComprehension(id)).toEqual({ success: "Comprehension question turned off." });
+    expect(await disableLectureComprehension(id)).toEqual({ success: "Quick check question turned off." });
     const off = await getOwnedComprehension(id, A);
     expect(off!.enabled).toBe(false);
     expect(off!.questions.map((x) => x.slot)).toEqual([1, 2]);
     expect(off!.questions[0].correctOption).toBe(2);
     expect(off!.questions[1].correctOption).toBe(0);
-    expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+    expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
     expect((await getOwnedComprehension(id, A))!.questions).toEqual(off!.questions);
   });
 
@@ -192,7 +192,7 @@ describe("comprehension question: professor actions", () => {
     expect((await enableLectureComprehension(id))?.error).toMatch(/Question 2/);
     await save(id, q(1)); // slot 2 left empty removes its row
     expect((await getOwnedComprehension(id, A))!.questions.map((x) => x.slot)).toEqual([1]);
-    expect(await enableLectureComprehension(id)).toEqual({ success: "Comprehension question turned on." });
+    expect(await enableLectureComprehension(id)).toEqual({ success: "Quick check question turned on." });
   });
 
   it("rejects structurally unsafe input (positions must not shift)", async () => {
@@ -210,7 +210,7 @@ describe("comprehension question: professor actions", () => {
     // The only way to reach enabled-but-incomplete is a direct write; the gate must still hold.
     await db.update(lectures).set({ comprehensionEnabled: true }).where(eq(lectures.id, id));
     actAs(SEED.profA.id);
-    expect((await publishLecture(id))?.error).toMatch(/comprehension question/);
+    expect((await publishLecture(id))?.error).toMatch(/quick check question/);
     expect(await setLecturePublished(id, true)).toBe(false);
     const [row] = await db.select({ p: lectures.publishedAt }).from(lectures).where(eq(lectures.id, id));
     expect(row.p).toBeNull();
