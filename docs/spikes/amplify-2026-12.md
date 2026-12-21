@@ -428,4 +428,17 @@ What would flip this to **go**: (a) Sam confirms on the console usage page that 
 - Email: both messages arrived within about a minute, in the inbox, branded with the app name (see G2 part 2).
 - **12 h presigned URL issued by the deployed runtime (15:51 UTC): still valid at +30, +60, +90 and +120 minutes (4 of 4 HTTP 200).** So the runtime's temporary credentials do not cut a long-expiry URL short within 2 hours. Whether it survives the full 12 h was not measured.
 - Console usage numbers: not read.
-- Cleanup list: added when the resources are deleted.
+
+## Teardown and final inventory (2026-12-21, after the 12 h URL test finished)
+
+**Deleted (all created by this spike):**
+- Amplify app `<APP_NAME>` with both environments, deployments, the backend database, the data API and all auth users (the CLI deleted the per-environment IAM roles with it; the app listing is empty afterwards).
+- The S3 integration (disconnected from the preview environment first, then deleted) and the test bucket `<BUCKET>`. Before deleting it: versioning never enabled, 0 delete markers, 0 unfinished multipart uploads, and the last object was removed (0 versions left).
+- The account-level shared role `AmplifyGen3ServiceRole` (the account had no Amplify role before the spike; IAM roles are back to the starting count of 14).
+- The local Amplify test stack (containers, network, database volume).
+
+**Read-only inventory afterwards (home region, `<REGION>`):** 0 Amplify apps (Gen 1/2 and Gen 3), 0 S3 buckets, 0 CloudFormation stacks, 0 SES identities, 0 Lambda functions, 0 CloudFront distributions, 0 RDS, 0 DynamoDB tables, 0 EC2 instances, addresses and volumes, 0 certificates, 0 WAF web ACLs, 0 secrets, 0 container repositories, 0 SNS topics, 0 SQS queues, 0 hosted zones, 0 customer KMS keys. In `us-east-1` (where Amplify's global pieces would live): 0 certificates, 0 WAF web ACLs, 0 CloudFront distributions, 0 log groups. Every other region tested is blocked by the organization policy (explicit deny), so nothing could be created there.
+
+**Left over: five CloudWatch log groups** named `/aws/amplifygen3/<APP_NAME>/...` (build, preview database logs, preview local runtime logs, production access and database logs). The app delete keeps them by design. They hold almost no data; two have no retention period set. Not deleted without the owner's say-so.
+
+**Spend:** Cost Explorer shows $0.00 for December so far and $0 on each of the last four days, by service nothing to list. Cost Explorer lags up to about a day, so today's S3 and CloudWatch usage is not in it yet; my estimate for it is well under $0.01. No budget was visible from this login (it may be set on a billing account).
