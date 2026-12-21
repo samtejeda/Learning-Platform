@@ -5,6 +5,7 @@ Written 2026-12-18 by the supervising agent. Sam is not launching these right aw
 1. **Locked-lecture frontend** (`frontend-builder`): finishes a feature that is only half usable today.
 2. **Admin schema** (`database-builder`): tables only, no screens.
 3. **Amplify spike** (`platform-ops-builder`): a throwaway evaluation of AWS Amplify, not a migration.
+4. **Quick check wording and two brittle tests** (`backend-builder`): copy and test scoping only (added 2026-12-21).
 
 Rule for all three (decided 2026-12-18 while Amplify is being evaluated): **add no new direct `@supabase/*` imports outside `lib/supabase/` and `lib/storage/`**, and reach the signed-in user only through `lib/auth/session.ts`. This keeps a possible platform switch cheap.
 
@@ -106,4 +107,28 @@ G6 Demo migration rehearsal: from the current throwaway dev database take a read
 
 DELIVERABLE
 docs/spikes/amplify-2026-12.md on your branch (not for main): per gate pass/fail/unknown with evidence; a task list for the real migration with sizes (S/M/L) and risks; a monthly cost estimate; what breaks our "each organization self-hosts on its own accounts" model if anything; and a recommendation (go, no-go, or wait N months) with the main reason. Open a DRAFT pull request titled "SPIKE (do not merge): Amplify evaluation" so I can read it, and add a short summary to PROGRESS.md on that branch. Commit small and often.
+~~~
+
+---
+
+## 4. Quick check wording and two brittle tests (added 2026-12-21)
+
+`claude --agent backend-builder -w quick-check-chore`
+
+~~~text
+You are backend-builder. Branch: chore/quick-check-wording-tests (off a freshly fetched origin/main). This is a small chore: copy and tests only. A short plan is fine, but wait for my approval before changing anything.
+
+1. WORDING. Every screen calls the lecture's end-of-lecture question the "quick check" ("Quick check question" for the professor's authoring screen, "Quick check" on the student card). Professor-facing server messages still say "comprehension". Change the user-visible text only:
+   - lib/lectures/actions.ts: "Comprehension question saved." / "turned on." / "turned off." (about lines 352, 360, 368), and the publish and save refusals that say "comprehension question" (about lines 235, 238, 328). Sentence case, same meaning, same punctuation style.
+   - Sweep for any other text a professor or student can see that says "comprehension": the strings returned by describeProblems and its sources (lib/validation/lecture-comprehension.ts, lib/lectures/ rules), route error messages, and anything under app/ or components/ (report those instead of editing them if they are frontend files).
+   - Do NOT rename identifiers, functions, routes (/api/lectures/[id]/comprehension), table or column names, file names, comments or docs that describe the code. Wording is for what users read. The professor's own question text is never touched: wording of questions is theirs.
+   - Update every test that asserts the old strings (lib/lectures/comprehension.integration.test.ts, lock.integration.test.ts, youtube.integration.test.ts, and any unit or http test found by grep).
+
+2. TWO BRITTLE TESTS. In lib/lectures/comprehension.integration.test.ts, two checks (about lines 290 and 300) assert expect(await db.select().from(lectureComprehensionAttempts)).toHaveLength(0), i.e. that the WHOLE attempts table is empty. The shared database also holds real rows from 2026-11-18 (manual testing), so they fail for a reason unrelated to the code. Scope each to the lecture(s) and student(s) the test itself created (the way the surrounding tests already do), so they assert "nothing was recorded for my lectures". Do not delete anyone's rows. Check the other integration test files for the same whole-table pattern on this table or any other table that real rows can exist in, and fix or report them.
+
+RULES
+No schema, migration, route, behavior or API change. No new direct @supabase/* imports. If something needs more than copy and test scoping, stop and ask me.
+
+DONE WHEN
+pnpm typecheck, pnpm lint (0 errors), pnpm test, pnpm build, and pnpm test:integration (the full suite once; run it when no other agent is running theirs, since the database is shared) all pass; no test relies on "comprehension" wording any more except where it names code. Update PROGRESS.md (Next up item 18 becomes done, with a short note of what was changed), commit small, push, open a PR, do not merge.
 ~~~
