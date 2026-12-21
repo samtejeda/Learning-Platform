@@ -239,6 +239,46 @@ stop on an earlier failure when run individually. Replaying everything leaves **
   Data API request on those tables fails with `42501`. So our "deny by default, all access through server code" design holds without extra work.
 - Note `pg_dump` 17 against this server emits `pg_attver` column options; strip them before reusing a dump (relevant to G6).
 
+## G2: Auth, part 1 (run 2026-12-21 against the LOCAL backend, [verified-local]; the cloud run is part 2)
+
+Managed Better Auth, `backend.auth` in `amplify.jsonc`: email+password on, `requireEmailVerification: true`, 12-character minimum.
+Test script: `scripts/spike-amplify/auth-flow.mjs` (official client SDK; reads the local mail catcher). Spike routes are under `app/api/spike/*`, `app/spike-auth`, `lib/spike-amplify/*`.
+
+| Requirement | Result |
+|---|---|
+| Sign-up | PASS: creates an unverified user, returns no session |
+| Email confirmation | PASS: sign-in before verifying is refused with `EMAIL_NOT_VERIFIED`; the verification email arrives; its link verifies the address (HTTP 200); sign-in then works |
+| Password reset by emailed link | PASS: reset email arrives; the link 302-redirects to the `redirectTo` page on our origin with `?token=`; `resetPassword` with the token works; the old password then fails and the new one works |
+| Session readable server-side in a **route handler** | PASS: `createServerAuth(...).getUser()` validates the session against the backend |
+| Session readable in **`proxy.ts`** | PASS for **presence**: `getSessionCookie(...)` (documented as "doesn't validate the session"). Signed out: JSON 401 from the proxy. Validation happens in the handler (gate 3). |
+| A **role** available for the three-gate chain | **PASS only through our own table.** The token carries `role: authenticated` (the *Postgres* role), `app_metadata` and `user_metadata` are empty, and the docs list no custom field, claim, or hook. **Role stays in `public.users.role`** and is looked up by auth user id. |
+| Server-side sign-in (our own route, per docs) | PASS: `POST /api/spike/sign-in` posts to the backend with the publishable key and `Origin`, copies the session cookie (name from response, value decoded, HttpOnly, Path=/, SameSite=Lax) and later requests are authenticated |
+
+JWT claims observed: `iat, sub, email, email_verified, name, role, sid, exp, iss, aud` (15-minute JWT minted from the session).
+User object fields: `app_metadata, aud, created_at, email, emailVerified, email_confirmed_at, id, image, name, role, twoFactorEnabled, updated_at, user_metadata`.
+
+### Answer to the open design question: what replaces the `auth.users` trigger?
+- Amplify forbids triggers or any object in `auth`, and `auth."user".id` is `text` (ours is `uuid`, referenced by ~every table).
+- **Tested design: a mapping column.** `ALTER TABLE users ADD COLUMN auth_user_id text UNIQUE` (migration `20260101000003`).
+  `getSpikeUser()` runs on each authenticated request: (1) find our row by `auth_user_id`; else (2) if a row with the same
+  **verified** email exists and is unlinked (a migrated or invited user), link it; else (3) insert a new `student` row
+  (the existing invitation trigger then enrolls any pending invitations). Never link or create from an unverified email.
+  Verified: first sign-in created the row with the link set; a role change in SQL was reflected on the next request. [verified-local]
+- Consequences: nothing else in the schema changes; the role-prefix redirect in `proxy.ts` can no longer be done from the token alone, so
+  gate 1 becomes "has a session cookie", and role gates stay in layouts, pages and actions (gates 2 and 3, which already re-check the DB).
+  An alternative that restores gate 1's role bounce is a database read inside the proxy (10 s limit, extra latency, can wake the sleeping database): not recommended.
+- Phone OTP: **no path found.** The auth docs list email+password, social providers, passkeys, two-step (authenticator app / emailed code), email links and emailed one-time codes. An SMS provider is not listed. Out of scope per instructions.
+
+### Email, sandbox or domain gate
+- Local backend: all mail goes to a local catcher; no gate. [verified-local]
+- Cloud: a shared no-reply sender (about 100 auth emails per account per day, silently drops mail to reserved test domains such as `example.com`). The docs mention no verified-recipient
+  sandbox. **To be verified in part 2** with one real address. Custom SMTP (`platform.customEmail.smtp`) removes the daily cap and enables templates; with SES that brings SES's own sandbox and domain verification back.
+
+### New findings (G2 part 1)
+- **hoisted pnpm layout leaves `tslib` unresolvable** for `@aws-crypto/sha256-js` (a dependency of the browser SDK). Adding `tslib` as a direct dependency fixes it. [verified-local]
+- **`next dev` rewrites `AGENTS.md`** with upgrade-reminder text during the spike; not committed.
+- The browser client defaults to token mode on a deployed backend (session stays in the browser); server code only sees a session if the app opts into a cookie or copies the backend cookie itself (our `sign-in` route does the latter).
+
 ## Open items waiting on Sam
 
 - Read the Amplify usage page in the console after G1 builds (CLI does not show compute usage).
