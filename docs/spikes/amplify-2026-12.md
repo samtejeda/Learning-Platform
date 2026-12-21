@@ -199,6 +199,46 @@ Not tested: the 60 s timeout itself.
 - The deploy command prints the preview URL; with `AWS_AMPLIFY_TELEMETRY=0` the CLI's anonymous telemetry is off for the session (default is on).
 - Compute usage is not visible through the CLI; it is on the console's usage page [unverified from CLI].
 
+## G3: Database, part 1: migrations (run 2026-12-21 against the LOCAL Amplify backend, [verified-local])
+
+`aws amplifygen3 local run` starts the same backend image that runs in the cloud (Postgres 17, roles
+`amplify_admin`, `anon`, `authenticated`, `service_role`, `postgres`). Results below are from that local
+image, **not yet from the cloud database**; the cloud run repeats them (part 2, below, when done).
+
+### Our 13 migrations replayed one by one (`migrations/<14-digit timestamp>_<name>.sql`)
+| Migration | Result | Why |
+|---|---|---|
+| 0000, 0001, 0004, 0005, 0008, 0009, 0010, 0011, 0012 | applied unchanged | plain Postgres |
+| 0002 revoke PostgREST grants | **fails** | `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`: "permission denied to change default privileges" (the migration role is `amplify_admin`). The `REVOKE`s themselves work. |
+| 0003 auth user triggers | **fails** | `relation "auth.users" does not exist`. Amplify's table is `auth."user"`, `id` is `text`, and migrations cannot create objects in `auth`. |
+| 0006 invitation trigger + `lectures` bucket | **fails (whole file rolls back)** | `INSERT INTO storage.buckets`: no `storage` schema. The invitation trigger in the same file is plain `public` SQL and is lost with it. |
+| 0007 syllabus + course materials | **fails (whole file rolls back)** | same `storage.buckets` insert; the `course_materials` table and the two `courses` syllabus columns are lost with it. |
+
+Each migration runs in its own transaction, so a failure leaves no half-applied state, but a later migration does not
+stop on an earlier failure when run individually. Replaying everything leaves **18 of 19 tables** (no `course_materials`).
+
+### Clean baseline plan (tested)
+1. `drizzle-kit generate` from `lib/db/schema.ts` into an empty folder produces one 323-line baseline with all **19 tables**,
+   with no Supabase references. It applies cleanly on a fresh database. [verified-local]
+2. Diffing that baseline's `pg_dump` against the replayed database showed **no differences** apart from the table that 0007 lost
+   (column order aside). So `schema.ts` models everything, including the hand-written check constraints.
+   Nothing in 0008-0012 is invisible to Drizzle.
+3. A second migration carries the only portable hand-written SQL: the 0002 `REVOKE`s without `FOR ROLE postgres`, and the
+   0006 invitation function and trigger. It applies cleanly, and a test proved the trigger enrolls an invited student
+   (case-insensitive email match). [verified-local]
+4. Dropped for good: the `storage.buckets` inserts (S3 replaces them, see G4) and the `auth.users` triggers (replaced by
+   app-level provisioning, see G2).
+5. Amplify's migration runner keeps its own ledger (`amplify.migrations`, name plus checksum). Our Drizzle ledger
+   (`drizzle.__drizzle_migrations`) and `pnpm db:migrate` would not be used in an Amplify deployment. `drizzle-kit generate` can still
+   write new SQL, which is then copied into `migrations/` with `aws amplifygen3 local migration create`. [docs, consistent with the local run]
+
+### Data API as a wall [verified-local]
+- There is no switch to turn the Data API off [docs]. It serves tables in `public` that have grants.
+- On a fresh baseline, `anon` and `authenticated` have **no** privilege on any of our tables (`has_table_privilege` false for select and insert);
+  only `service_role` (reachable only with SigV4-signed AWS credentials, server side) has default privileges. The CLI's own lint warns that every
+  Data API request on those tables fails with `42501`. So our "deny by default, all access through server code" design holds without extra work.
+- Note `pg_dump` 17 against this server emits `pg_attver` column options; strip them before reusing a dump (relevant to G6).
+
 ## Open items waiting on Sam
 
 - Read the Amplify usage page in the console after G1 builds (CLI does not show compute usage).

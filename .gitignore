@@ -50,3 +50,6 @@ backups/
 .screenshots/
 .auth/
 /.amplify/
+
+.secrets/
+/amplify.local.json
