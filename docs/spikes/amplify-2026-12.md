@@ -17,8 +17,8 @@ Nothing below is [verified] yet. Step 0 is a documentation read only.
 
 | Gate | Status | Notes |
 |---|---|---|
-| Step 0 prep | in progress | docs read; waiting on an AWS profile and region |
-| G1 Hosting | not started | |
+| Step 0 prep | done | docs read, CLI logged in, account inventory clean |
+| G1 Hosting | **PASS with one required workaround** (cold start still to measure) | see G1 section |
 | G2 Auth | not started | |
 | G3 Database | not started | |
 | G4 Files | not started | |
@@ -148,9 +148,60 @@ organization its own AWS account therefore gives each its own allowances.
 5. **Direct DB access uses AWS-signed tokens**, so the Vercel-style `DATABASE_URL` secret goes away, and the backup workflow (`DIRECT_URL`, GitHub Actions) needs a different credential path.
 6. **First request after the 5-minute idle sleep** can add a DB wake-up of "seconds" to a login or a page load.
 
+## G1: Hosting (run 2026-12-21, region Ohio / us-east-2, Basic plan, preview environment)
+
+**Result: PASS, with one workaround that the real migration must carry (hoisted node_modules).**
+Everything below marked [verified] was observed on a real deployment of this repo's `main`
+as of `0760cc76` plus the spike config. App name is `<APP_NAME>`; URL is `<PREVIEW_URL>`.
+
+### What was done
+1. `aws amplifygen3 create --name <APP_NAME> --yes` (created the app, two environments,
+   three IAM roles: one per environment and one account-level service role).
+2. `aws amplifygen3 var set` for placeholder build-time values only (Supabase URL/key,
+   site URL, database URL). No real secrets were used.
+3. `aws amplifygen3 deploy --env preview`. The source is uploaded and **built in the cloud**
+   (`pnpm install --frozen-lockfile`, then `pnpm dlx @aws-amplifygen3/adapter-nextjs`, which runs `next build`).
+
+### Build attempts (each 30-55 s end to end)
+| # | Result | Cause |
+|---|---|---|
+| 1 | failed | **My mistake:** my `.amplifyignore` excluded `test/`, which our integration test files import, so `tsc` failed. Not a platform issue. |
+| 2 | **failed (platform)** | The adapter packages `proxy.ts` as its own compute function and refused a dependency that lives in pnpm's default symlinked store: *"middleware asset ... @opentelemetry/api is a directory link the middleware compute cannot package ... Supported: a serverExternalPackage in a flat node_modules install."* [verified, adapter 1.1.0] |
+| 3 | **passed** | Added `nodeLinker: hoisted` to `pnpm-workspace.yaml` (flat `node_modules`). Build 24 s, deploy 10 s. [verified] |
+
+The real migration needs `nodeLinker: hoisted` (a one-line, low-risk change; it also changes local installs and CI unless scoped).
+Build log notes: pnpm 12 in the build image; a warning that `@sentry/server-runtime-injection` resolves through the pnpm store and "relies on a symlink surviving packaging" (the hoisted build ran, but see runtime checks below); a pnpm notice that `esbuild` awaits build-script approval (the build still passed).
+
+### Runtime checks against `<PREVIEW_URL>` [verified]
+| Check | Result |
+|---|---|
+| Next.js 16.5.1 SSR, `proxy.ts` (Node runtime proxy) | Built as "Proxy (Middleware)" and runs. Signed-out `GET /` answers `307 -> /login`; `GET /dashboard` answers `307 -> /login?next=%2Fdashboard`. |
+| Proxy JSON 401 for API paths | `GET /api/lectures/<uuid>/stream` signed out returns `401`, `application/json`, `cache-control: no-store`, body `{"error":{"code":"unauthenticated",...}}`, exactly as on Vercel. |
+| Route handler returning JSON | `GET /api/health` returns `503 {"status":"degraded","checks":{"database":"fail","auth":"fail"}}` (expected: placeholder database and auth). |
+| Server action | Invoking the real `signInWithEmail` action id over HTTP runs in the compute function and returns an RSC payload with validation state. **Limit of this test:** my hand-built form encoding did not bind the `email` field, so a real sign-in (database, session cookie, redirect) is NOT tested here. It is covered by G2, G3 and G6. |
+| Security headers / CSP | Every header from `next.config.ts` is present on pages and on the server-action response: HSTS, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `X-Content-Type-Options`, and `Content-Security-Policy-Report-Only`. The proxy's own redirects carry only `nosniff` and HSTS (not the full set); worth checking against Vercel behaviour. |
+| Static page caching | `/login` is prerendered and served by CloudFront with `cache-control: public, max-age=3600`. |
+| Env vars | Plain variables are readable at build and run time; `NEXT_PUBLIC_*` must be set before the build (it was). Our ~14 variable names fit the 4 KB total comfortably [unverified exact size]. |
+| Sentry | Build and run succeed with no DSN (no-op). **Source-map upload is unverified** (no auth token used, by instruction). |
+| Warm latency (from a laptop in the US Northeast) | about 0.18-0.29 s for the proxy redirect, a static page, and a server action. |
+| Request body limit | 4 MB and 5.5 MB server-action bodies gave `500` (this is most likely Next's own 1 MB server-action default, not Amplify), 7 MB gave `400` (consistent with the documented 6 MB platform limit; which layer answered is unverified). Irrelevant to us: uploads go straight to storage. |
+
+### Runtime limits (from the quotas page, [docs])
+Function timeout 60 s; middleware (proxy) timeout 10 s; memory up to 2,048 MB; request body 6 MB; package 512 MB; Node.js 24; one compute function for all routes; 50 deployments kept; at most 1 concurrent deployment on Basic.
+Not tested: the 60 s timeout itself.
+
+### Cold start
+(to be filled in after the app has been idle)
+
+### Findings that matter beyond G1
+- **First deploy created a hidden shared role.** `AmplifyGen3ServiceRole` is account-level, not per app. Relevant to cleanup and to "one account per organization".
+- **Preview URL is public by default** (access control is a separate feature). It served our login page to the open internet with placeholder config.
+- The deploy command prints the preview URL; with `AWS_AMPLIFY_TELEMETRY=0` the CLI's anonymous telemetry is off for the session (default is on).
+- Compute usage is not visible through the CLI; it is on the console's usage page [unverified from CLI].
+
 ## Open items waiting on Sam
 
-- AWS profile name and region (the message contained literal `<PROFILE_NAME>` and `<REGION>` placeholders, and `aws configure list-profiles` is empty on this machine).
+- Read the Amplify usage page in the console after G1 builds (CLI does not show compute usage).
 
 ## Report sections still to write
 

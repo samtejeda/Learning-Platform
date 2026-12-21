@@ -1,0 +1,12 @@
+{
+  "name": "<APP_NAME>",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "pnpm install --frozen-lockfile",
+    "build": "pnpm dlx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify"
+  }
+}

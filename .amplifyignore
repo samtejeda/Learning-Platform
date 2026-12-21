@@ -1,0 +1,11 @@
+# Keep secrets and non-app files out of the Amplify source upload (spike/amplify)
+.env
+.env.*
+!.env.local.example
+.claude/
+.github/
+.git/
+workers/
+scripts/backup/
+audit-prompts/
+design/

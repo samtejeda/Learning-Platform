@@ -49,3 +49,4 @@ backups/
 # Frontend audit screenshots (scripts/screenshots.mjs)
 .screenshots/
 .auth/
+/.amplify/
