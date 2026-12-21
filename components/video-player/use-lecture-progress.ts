@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isLockedResponse } from "@/lib/video/locked";
 import { mergeIntervals, type Interval } from "@/lib/progress/policy";
 import type { ProgressView } from "@/lib/data/progress";
 import {
@@ -15,6 +16,7 @@ import {
 //   body     { from, to, position? }      one short segment just played (≤ 20 s)
 //   200 →    { accepted: true, percent, completed, watchedSeconds, intervals, justCompleted }
 //            { accepted: false, reason: "too_fast" }   ignored, nothing credited
+//   403 { error: { code: "locked" } } → the lecture became locked: stop sending, tell the player
 //   400/404/409 → never retry; 429/5xx/network → keep the segment and retry
 // Percent, completion and the watched ranges shown in the UI ALWAYS come from
 // the server's response, never from local arithmetic.
@@ -39,6 +41,8 @@ export function useLectureProgress(opts: {
   const [percent, setPercent] = useState(initial.percent);
   const [completed, setCompleted] = useState(initial.completed);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const lockedRef = useRef(false);
 
   const queue = useRef<ProgressSegment[]>([]);
   const inFlight = useRef(false);
@@ -49,13 +53,14 @@ export function useLectureProgress(opts: {
 
   const drain = useCallback(
     async (unloading = false) => {
-      if (!tracksProgress || inFlight.current) return;
+      if (!tracksProgress || inFlight.current || lockedRef.current) return;
       inFlight.current = true;
       try {
         while (queue.current.length > 0) {
           const seg = queue.current[0];
           let status = 0;
           let data: ProgressResponse | null = null;
+          let wasLocked = false;
           try {
             const res = await fetch(`/api/lectures/${encodeURIComponent(lectureId)}/progress`, {
               method: "POST",
@@ -66,8 +71,18 @@ export function useLectureProgress(opts: {
             });
             status = res.status;
             if (res.ok) data = (await res.json()) as ProgressResponse;
+            else wasLocked = await isLockedResponse(res);
           } catch {
             status = 0;
+          }
+
+          if (wasLocked) {
+            // Nothing more will be accepted: drop the queue and let the player swap to the locked screen.
+            lockedRef.current = true;
+            queue.current = [];
+            setSyncError(null);
+            setLocked(true);
+            return;
           }
 
           const verdict = classifyProgressStatus(status);
@@ -169,6 +184,8 @@ export function useLectureProgress(opts: {
     percent,
     completed,
     syncError,
+    /** The server refused a segment with 403 "locked": show the locked notice instead of the player. */
+    locked,
     onPlay,
     onPause,
     onEnded: onPause,
