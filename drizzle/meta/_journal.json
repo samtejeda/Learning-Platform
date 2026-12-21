@@ -92,6 +92,13 @@
       "when": 1794674996837,
       "tag": "0012_lecture_comprehension_unlocks",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797626160180,
+      "tag": "0013_admin_schema",
+      "breakpoints": true
     }
   ]
 }
