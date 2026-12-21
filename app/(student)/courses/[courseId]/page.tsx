@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
@@ -8,13 +7,11 @@ import { listExamsForStudent } from "@/lib/data/exam-attempts";
 import { DEFAULT_CONTENT_LANGUAGE } from "@/lib/exams/language";
 import { PageHeader } from "@/components/ui/page-header";
 import { BackLink } from "@/components/ui/back-link";
-import { Badge } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { EmptyState } from "@/components/ui/empty-state";
-import { DataList, DataRowIndex } from "@/components/ui/data-list";
-import { formatTime } from "@/lib/video/format-time";
 import { SyllabusViewer } from "@/components/syllabus-viewer";
 import { CourseMaterialsList } from "@/components/course-materials-list";
+import { StudentLectureList } from "@/components/lecture-lock/student-lecture-list";
 import { CourseFrame } from "@/components/course/course-frame";
 import { CourseSection } from "@/components/course/course-section";
 import { sectionsFor, type SectionId } from "@/components/course/sections";
@@ -64,38 +61,7 @@ export default async function StudentCoursePage({
           <div className="mb-3">
             <ProgressBar value={total > 0 ? (done / total) * 100 : 0} label="Course progress" />
           </div>
-          <DataList>
-            {course.lectures.map((lecture, i) => (
-              <li key={lecture.id}>
-                <Link
-                  href={`/courses/${course.id}/lectures/${lecture.id}`}
-                  className="-mx-2 flex min-h-14 items-center gap-3 rounded-md px-2 py-3 hover:bg-surface-cream-strong/60 focus-visible:focus-ring"
-                >
-                  <DataRowIndex>{i + 1}</DataRowIndex>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[15px] font-medium text-ink">{lecture.title}</div>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
-                      {lecture.durationSeconds ? <span>{formatTime(lecture.durationSeconds)}</span> : null}
-                      {!lecture.completed && lecture.percentWatched > 0 && (
-                        <span className="tabular-nums">{lecture.percentWatched}% watched</span>
-                      )}
-                    </div>
-                  </div>
-                  {lecture.completed ? (
-                    <Badge tone="success">Completed</Badge>
-                  ) : lecture.percentWatched > 0 ? (
-                    <Badge tone="neutral">In progress</Badge>
-                  ) : (
-                    <span className="text-muted-soft" aria-hidden>
-                      <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-                        <path d="M6 3l5 5-5 5" />
-                      </svg>
-                    </span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </DataList>
+          <StudentLectureList courseId={course.id} lectures={course.lectures} />
         </>
       ),
     },

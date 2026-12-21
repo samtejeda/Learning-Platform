@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getCourseForStudent } from "@/lib/data/courses";
+import type { LectureLock } from "@/lib/lectures/lock-rules";
 import { getLectureForViewer } from "@/lib/data/progress";
+import { LockedLecture } from "@/components/lecture-lock/locked-lecture";
 import { Alert } from "@/components/ui/alert";
 import { BackLink } from "@/components/ui/back-link";
 import { buttonClassName } from "@/components/ui/button";
@@ -28,32 +30,26 @@ export default async function LecturePage({
   const lecture = await getLectureForViewer(parsed.data.lectureId, user);
   if (!lecture || lecture.courseId !== parsed.data.courseId) notFound();
 
-  // Locked by an earlier lecture's comprehension question: no player, no stream
-  // request, nothing about the video. A plain placeholder until the frontend
-  // pass designs the locked state (the server enforces the lock either way).
+  // Locked by an earlier lecture's quick check question: the designed screen.
+  // The locked view carries no video, so there is no player and no stream request.
   if (lecture.locked) {
-    const courseHref = `/courses/${lecture.courseId}`;
-    const message =
-      lecture.lock.cause === "previous_question_blocked"
-        ? "You've used both attempts on the previous lecture's question. Contact your teacher to unlock this lecture."
-        : lecture.lock.cause === "previous_question_pending"
-          ? "Answer the question at the end of the previous lecture to open this one."
-          : "This lecture opens after you finish the previous lecture and answer its question.";
+    const course = await getCourseForStudent(lecture.courseId, user.id);
+    const titles = new Map((course?.lectures ?? []).map((l) => [l.id, l.title]));
     return (
-      <div className="space-y-6 sm:space-y-8">
-        <PageHeader back={<BackLink href={courseHref}>Back to course</BackLink>} title={lecture.title} />
-        <Alert tone="warning">{message}</Alert>
-        <Link href={`${courseHref}/lectures/${lecture.lock.afterLectureId}`} className={buttonClassName("secondary", true, "md")}>
-          Go to the previous lecture
-        </Link>
-      </div>
+      <LockedLecture
+        courseId={lecture.courseId}
+        courseTitle={course?.title ?? null}
+        title={lecture.title}
+        lock={lecture.lock}
+        titleOf={(id) => titles.get(id) ?? null}
+      />
     );
   }
 
   // Sibling navigation comes from the student's own published list, so a
   // draft can never appear as "next". Instructor previews skip it.
   let prev: { id: string; title: string } | null = null;
-  let next: { id: string; title: string } | null = null;
+  let next: { id: string; title: string; lock: LectureLock | null } | null = null;
   let courseTitle: string | null = null;
   if (lecture.tracksProgress) {
     const course = await getCourseForStudent(lecture.courseId, user.id);
@@ -106,10 +102,16 @@ export default async function LecturePage({
         durationSeconds={lecture.durationSeconds}
         tracksProgress={lecture.tracksProgress}
         initialProgress={lecture.progress}
-        next={next ? { href: lectureHref(next.id), title: next.title } : null}
+        // A locked next lecture isn't offered here (the quick check card below explains, and offers the link once it opens).
+        next={next && !next.lock ? { href: lectureHref(next.id), title: next.title } : null}
       />
 
-      <ComprehensionSection lectureId={lecture.id} user={user} tracksProgress={lecture.tracksProgress} />
+      <ComprehensionSection
+        lectureId={lecture.id}
+        user={user}
+        tracksProgress={lecture.tracksProgress}
+        next={next ? { href: lectureHref(next.id), title: next.title } : null}
+      />
 
       {lecture.description && (
         <Card variant="outlined">

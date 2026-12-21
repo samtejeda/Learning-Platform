@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { isLockedResponse } from "@/lib/video/locked";
 
 // Contract: GET /api/lectures/[id]/stream   (API.md)
 //   200 → { source: "upload", url, expiresAt (ISO) }   15-minute signed URL, Cache-Control: no-store
 //       | { source: "youtube", videoId }               11-character id, nothing to refresh
+//   403 { error: { code: "locked" } }              the lecture is locked for this student
 //   404 (not enrolled / unpublished / unknown), 429, 503 storage_unavailable
 //
 // The caller (LecturePlayer) picks the player from `source`. The refresh rules
@@ -23,7 +25,11 @@ type UploadState =
   | { status: "ready"; source: "upload"; url: string; expiresAt: number }
   | { status: "error"; url: null; message: string };
 
-type State = UploadState | { status: "ready"; source: "youtube"; videoId: string; url: null };
+type State =
+  | UploadState
+  | { status: "ready"; source: "youtube"; videoId: string; url: null }
+  /** 403 "locked": the page should show the locked screen, never a player error. */
+  | { status: "locked"; url: null };
 
 /** What the uploaded-video player works with: never the YouTube variant. */
 export type UploadStream = UploadState & { refresh: () => void };
@@ -53,6 +59,11 @@ export function useStreamUrl(lectureId: string): LectureStream {
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) {
+          if (await isLockedResponse(res)) {
+            if (!cancelled) setState({ status: "locked", url: null });
+            return;
+          }
+          if (cancelled) return;
           setState({
             status: "error",
             url: null,

@@ -18,10 +18,13 @@ export async function ComprehensionSection({
   lectureId,
   user,
   tracksProgress,
+  next = null,
 }: {
   lectureId: string;
   user: CurrentUser;
   tracksProgress: boolean;
+  /** The next published lecture, offered once this question is cleared. */
+  next?: { href: string; title: string } | null;
 }) {
   if (tracksProgress) {
     const c = await getComprehensionForStudent(lectureId, user.id);
@@ -31,9 +34,11 @@ export async function ComprehensionSection({
     return (
       <ComprehensionQuestion
         // Remount when the server's view changes (e.g. after router.refresh()).
-        key={`${c.status}-${c.attemptsUsed}`}
+        key={`${c.status}-${c.attemptsUsed}-${c.unlocked}`}
         lectureId={lectureId}
         initial={{ status: c.status, attemptsRemaining: c.attemptsRemaining, question: c.question }}
+        unlocked={c.unlocked}
+        next={next}
       />
     );
   }
