@@ -124,7 +124,11 @@ describe("comprehension locks over HTTP", () => {
     const page = await student.get(`/courses/${courseId}/lectures/${l3}`);
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain("opens after you finish the previous lecture");
+    // The locked screen's own heading (components/lecture-lock/locked-lecture.tsx),
+    // not the explanatory sentence: that wording lives in lib/lectures/lock-messages.ts
+    // and is covered by its unit tests, so this test doesn't break when it's reworded.
+    expect(html).toContain('id="locked-heading"');
+    expect(html).toContain("This lecture is locked");
     expect(html).not.toContain(YT);
     expect(html).not.toMatch(/youtube/i);
   });
