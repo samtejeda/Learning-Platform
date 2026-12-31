@@ -1,27 +1,20 @@
 import type { Config } from "drizzle-kit";
+import { assertLocalTestDatabaseUrl, LOCAL_TEST_DATABASE_URL } from "./lib/db/local-guard.mjs";
 
-// drizzle-kit only (generate / migrate / check / studio). Prefer DIRECT_URL
-// (Supabase session pooler, port 5432): DDL and function bodies are safer
-// over a session-mode connection than the transaction pooler the app uses.
-const url = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
-if (!url) {
-  throw new Error("DIRECT_URL or DATABASE_URL must be set for drizzle-kit");
-}
+// drizzle-kit only (generate / check / studio). It writes SQL into migrations/
+// with 14-digit timestamp names, which is what Amplify's runner applies on
+// deploy; see docs/DATABASE.md. `generate` and `check` never connect.
+//
+// Deliberately does not read .env.local or DIRECT_URL: the only database any
+// drizzle-kit command can reach from here is the throwaway local one.
+const url = assertLocalTestDatabaseUrl(process.env.TEST_DATABASE_URL ?? LOCAL_TEST_DATABASE_URL);
 
 export default {
   schema: "./lib/db/schema.ts",
-  out: "./drizzle",
+  out: "./migrations",
   dialect: "postgresql",
   dbCredentials: { url },
   strict: true,
   verbose: true,
-  migrations: {
-    table: "__drizzle_migrations",
-    schema: "drizzle",
-  },
-  // Supabase manages its own roles (anon, authenticated, service_role, …);
-  // tell drizzle-kit not to try to diff or drop them.
-  entities: {
-    roles: { provider: "supabase" },
-  },
+  migrations: { prefix: "timestamp" },
 } satisfies Config;

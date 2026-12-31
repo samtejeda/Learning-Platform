@@ -39,17 +39,15 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      # Unit tests only. `test:integration` needs a real database and seeds
-      # accounts; it must never run in CI against a shared project.
+      # Unit tests only (they include the schema-vs-migrations check).
+      # `test:integration` needs a database; it runs locally (docs/DATABASE.md).
       - name: Unit tests
         run: pnpm test
 
-      # drizzle-kit check is offline: it only validates drizzle/ + meta/
-      # consistency. The URL is a placeholder; nothing connects.
+      # Offline: validates migrations/ + meta/, and that schema.ts has no change
+      # without a migration.
       - name: Migration consistency
         run: pnpm db:check
-        env:
-          DIRECT_URL: postgresql://user:pass@localhost:5432/db
 
       # Placeholder env, not secrets. `next build` evaluates modules while
       # collecting page data (lib/db/index.ts throws without DATABASE_URL),
@@ -62,3 +60,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
           NEXT_PUBLIC_SITE_URL: http://localhost:3000
           DATABASE_URL: postgresql://user:pass@localhost:5432/db
+          # `next build` is NODE_ENV=production, where DATABASE_URL is refused
+          # without this (lib/db/connection-source.ts).
+          DB_ALLOW_DATABASE_URL_IN_PRODUCTION: "1"

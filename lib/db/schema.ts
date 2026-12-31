@@ -17,12 +17,15 @@ import { relations, sql } from "drizzle-orm";
 
 // ─── Access model ─────────────────────────────────────────────────────────────
 // Every table has Row Level Security enabled with NO policies (deny-all), and
-// PostgREST grants are revoked from `anon`/`authenticated` (see
-// drizzle/0002_revoke_postgrest_grants.sql). All application data access goes
-// through Drizzle server-side as the table owner, where role/ownership checks
-// live in code (lib/auth/session.ts + lib/data/*). The Supabase REST API is
-// therefore a wall, not a data path. Add a pgPolicy only if a client-side
-// reader (e.g. Realtime) is introduced, and only for that table.
+// no grants to any role but the owner. All application data access goes through
+// Drizzle server-side as the table owner, where role/ownership checks live in
+// code (lib/auth/session.ts + lib/data/*). The database's HTTP Data API is
+// therefore a wall, not a data path. Add a pgPolicy or a GRANT only if a
+// client-side reader is introduced, and only for that table.
+//
+// This file is the source of truth for migrations/ (`pnpm db:generate`, see
+// docs/DATABASE.md). drizzle/ is frozen: it is what production on `main` still
+// runs, and the cutover PR removes it.
 
 // ─── Enums ────────────────────────────────────────────────────────────────────
 
@@ -49,16 +52,28 @@ export const materialKindEnum = pgEnum("material_kind", ["file", "link"]);
 export const videoSourceEnum = pgEnum("video_source", ["upload", "youtube"]);
 
 // ─── Users ────────────────────────────────────────────────────────────────────
-// Mirrors Supabase Auth's auth.users table — this is the public profile table.
-// The id must match the Supabase Auth user id exactly. Rows are created and
-// kept in sync by triggers on auth.users (drizzle/0003_auth_user_triggers.sql);
-// application code never inserts here. `role` is mirrored into the JWT's
-// app_metadata by a trigger on this table.
+// Our own profile table; every foreign key in the schema points at `id`.
+//
+// TODO(auth swap): Supabase kept this table in step with its auth.users table
+// through triggers (drizzle/0003). Amplify forbids triggers on its auth schema,
+// so the app must do each job itself:
+//   - handle_new_auth_user  → insert the row on first sign-in, ONLY once the
+//     email is VERIFIED; link an existing unlinked row by that verified email.
+//   - sync_auth_user_contact → copy a changed email here only after the new
+//     address is verified.
+//   - sync_user_role_claim  → there is no role claim any more; read `role`
+//     from this table (proxy.ts can only check that a session exists).
+// Verified matters because inserting or changing `email` here fires the
+// invitation trigger (migrations/*_invitations_and_seed.sql), which enrolls
+// whoever holds that address into the courses it was invited to.
 
 export const users = pgTable(
   "users",
   {
-    id: uuid("id").primaryKey(), // references auth.users(id)
+    id: uuid("id").primaryKey(),
+    // The sign-in account this row belongs to (Amplify's auth user id, which is
+    // text, not a uuid). Null until linked; nothing sets or reads it yet.
+    authUserId: text("auth_user_id").unique(),
     email: text("email").unique(),
     phone: text("phone").unique(),
     role: userRoleEnum("role").notNull().default("student"),
@@ -143,8 +158,9 @@ export const enrollments = pgTable(
 // already exists the enrollment is created immediately (app code, in the
 // same transaction) and the invitation is marked accepted. Otherwise the
 // row waits here and the `on_public_user_email_set` trigger
-// (drizzle/0006) turns it into an enrollment the moment a matching
-// account appears. Emails are stored lowercased.
+// (migrations/*_invitations_and_seed.sql) turns it into an enrollment the
+// moment a users row with that email appears, so only verified emails may
+// ever be written to users. Emails are stored lowercased.
 
 export const courseInvitations = pgTable(
   "course_invitations",
