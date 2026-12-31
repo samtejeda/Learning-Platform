@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PROD_POOL_MAX, isTransactionPoolerUrl, resolvePoolMax } from "./pool-config";
+import { DEFAULT_PROD_POOL_MAX, resolvePoolMax } from "./pool-config";
 
 describe("resolvePoolMax", () => {
   it("defaults to a small pool in production and a single connection in dev", () => {
@@ -17,23 +17,5 @@ describe("resolvePoolMax", () => {
     for (const bad of ["", "abc", "0", "-4", "21", "1000", "3.5x", " "]) {
       expect(resolvePoolMax(bad, true)).toBe(DEFAULT_PROD_POOL_MAX);
     }
-  });
-});
-
-describe("isTransactionPoolerUrl", () => {
-  it("recognises the Supabase transaction pooler port", () => {
-    expect(
-      isTransactionPoolerUrl("postgresql://postgres.abc:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres"),
-    ).toBe(true);
-  });
-
-  it("rejects session-mode and direct connections", () => {
-    expect(isTransactionPoolerUrl("postgresql://u:p@aws-0-us-east-1.pooler.supabase.com:5432/postgres")).toBe(false);
-    expect(isTransactionPoolerUrl("postgresql://u:p@db.abc.supabase.co:5432/postgres")).toBe(false);
-  });
-
-  it("handles percent-encoded passwords and unparseable input", () => {
-    expect(isTransactionPoolerUrl("postgresql://u:p%40ss@host.example:6543/postgres")).toBe(true);
-    expect(isTransactionPoolerUrl("not a url")).toBe(false);
   });
 });

@@ -1,34 +1,31 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { logger } from "@/lib/logger";
+import { resolveConnectionSource } from "./connection-source";
+import { POOL_TIMEOUTS, resolvePoolMax } from "./pool-config";
 import * as schema from "./schema";
-import { isTransactionPoolerUrl, POOL_TIMEOUTS, resolvePoolMax } from "./pool-config";
-
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-  throw new Error("DATABASE_URL is not set");
-}
 
 const isProd = process.env.NODE_ENV === "production";
 
-// Runtime traffic must go through the transaction pooler (port 6543). A direct
-// or session-mode URL works, but each serverless instance then holds real
-// Postgres connections and a traffic spike exhausts the database, not just the
-// pooler. Warn (don't throw: it would take the site down over a config nit).
-if (isProd && !isTransactionPoolerUrl(connectionString)) {
-  logger.warn("db.not_transaction_pooler", {
-    hint: "DATABASE_URL should use the Supabase transaction pooler (port 6543)",
-  });
-}
+// Throws on a DATABASE_URL in production; see ./connection-source.ts.
+const source = resolveConnectionSource(process.env);
 
-function createClient() {
-  return postgres(connectionString!, {
-    // Per-instance pool size; see lib/db/pool-config.ts for the reasoning.
-    max: resolvePoolMax(process.env.DB_POOL_MAX, isProd),
-    // Disable prefetch for compatibility with Supabase's pgBouncer in transaction mode
-    prepare: false,
-    ...POOL_TIMEOUTS,
-  });
+async function createClient() {
+  const max = resolvePoolMax(process.env.DB_POOL_MAX, isProd);
+  // Which path only, never the URL or host.
+  logger.info("db.connection_source", { source: source.kind });
+
+  if (source.kind === "database_url") {
+    return postgres(source.url, { max, ...POOL_TIMEOUTS });
+  }
+
+  // Deployed (or under `aws amplifygen3 local run`): the connector supplies
+  // host, TLS and a short-lived password that it refreshes for each new
+  // connection. Its idle and connect timeouts are kept: the first login after
+  // the database has been asleep can take several seconds.
+  const { createDatabaseConnector } = await import("@aws-amplifygen3/db-js");
+  const options = await createDatabaseConnector().postgresJsOptions();
+  return postgres({ ...options, max, max_lifetime: POOL_TIMEOUTS.max_lifetime });
 }
 
 // Cache the client across HMR reloads in development. Without this every
@@ -37,6 +34,6 @@ const globalForDb = globalThis as unknown as {
   __pgClient?: ReturnType<typeof createClient>;
 };
 
-const client = isProd ? createClient() : (globalForDb.__pgClient ??= createClient());
+const client = await (isProd ? createClient() : (globalForDb.__pgClient ??= createClient()));
 
 export const db = drizzle(client, { schema });

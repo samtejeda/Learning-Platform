@@ -1,13 +1,13 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+import { LOCAL_TEST_DATABASE_URL } from "./lib/db/local-guard.mjs";
 
 // Integration tests run the real data layer and server actions against the
-// database in .env.local (the dev Supabase project), with only the Next.js
-// request plumbing (cookies/headers/cache/redirect) stubbed. Run with:
+// local test database (`pnpm db:local:up`, see docs/DATABASE.md), with only the
+// Next.js request plumbing and "who is signed in" stubbed. Run with:
 //   pnpm test:integration
-// They seed a few dev-only accounts (see test/seed.ts) and refuse to run
-// unless INTEGRATION_TESTS=1 so they can never touch a real database by
-// accident.
+// DATABASE_URL is set here, never read from .env.local; TEST_DATABASE_URL may
+// point at another local port. test/setup-integration.ts refuses anything else.
 export default defineConfig({
   resolve: {
     alias: {
@@ -19,6 +19,7 @@ export default defineConfig({
     include: ["lib/**/*.integration.test.ts"],
     environment: "node",
     setupFiles: ["./test/setup-integration.ts"],
+    env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? LOCAL_TEST_DATABASE_URL },
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 60_000,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actAs } from "@/test/setup-integration";
-import { createAuthUser, deleteAuthUser, resetSeedData, SEED, seedUsers } from "@/test/seed";
+import { createTestUser, deleteTestUser, resetSeedData, SEED, seedUsers } from "@/test/seed";
 import { insertCourse, getCourseForProfessor, getCourseForStudent, listEnrolledCourses } from "@/lib/data/courses";
 import { inviteStudent, removeStudent, revokeInvitation } from "@/lib/enrollments/actions";
 import { AuthError } from "@/lib/auth/session";
@@ -21,11 +21,11 @@ describe("enrollment invitations", () => {
   beforeAll(async () => {
     await seedUsers();
     await resetSeedData();
-    await deleteAuthUser(NEWCOMER.id);
+    await deleteTestUser(NEWCOMER.id);
     ({ id: courseId } = await insertCourse({ title: "Invite test", description: null, professorId: SEED.profA.id }));
   });
   afterAll(async () => {
-    await deleteAuthUser(NEWCOMER.id);
+    await deleteTestUser(NEWCOMER.id);
     await resetSeedData();
   });
 
@@ -69,9 +69,9 @@ describe("enrollment invitations", () => {
     let roster = (await getCourseForProfessor(courseId, A))!.roster;
     expect(roster.invited.map((i) => i.email)).toEqual([NEWCOMER.email]);
 
-    // Simulate the sign-up: auth.users insert → 0003 trigger creates
-    // public.users → 0006 trigger activates the invitation.
-    await createAuthUser(NEWCOMER);
+    // Stand in for a first sign-in with a verified email: the users row
+    // appears and the invitation trigger enrolls them.
+    await createTestUser(NEWCOMER);
     roster = (await getCourseForProfessor(courseId, A))!.roster;
     expect(roster.invited).toEqual([]);
     expect(roster.enrolled.map((s) => s.studentId).sort()).toEqual([SEED.student.id, NEWCOMER.id].sort());

@@ -1,10 +1,14 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { assertLocalTestDatabaseUrl } from "@/lib/db/local-guard.mjs";
 
-// Dev-only accounts for integration tests. Created directly in auth.users
-// (the 0003 trigger then creates public.users) with fixed ids so runs are
-// idempotent. Emails use the reserved example.test domain, so they can
-// never collide with a real person. Never run against production.
+// Fake accounts for integration tests: reserved ids, made-up names and the
+// reserved example.test domain, so none can ever be a real person. Rows go
+// straight into public.users. There are no passwords or sign-in records:
+// "who is signed in" is stubbed by test/setup-integration.ts until the auth
+// swap, and the role and ownership checks after it are the real ones.
+//
+// Nothing here may ever be copied from a real database.
 
 export const SEED = {
   profA: { id: "a0000000-0000-4000-8000-000000000001", email: "prof-a@example.test", role: "professor" },
@@ -16,43 +20,68 @@ export const SEED = {
 
 export type SeedUser = (typeof SEED)[keyof typeof SEED];
 
-export async function createAuthUser(u: { id: string; email: string; role: string; fullName?: string }) {
+/** Every test account, seeded or throwaway, has an id and email of these shapes. */
+const TEST_ID = /^a0000000-0000-4000-8000-0000000000[0-9a-f]{2}$/;
+const TEST_EMAIL = /^[a-z0-9-]+@example\.test$/;
+
+/**
+ * Refuses to touch a database holding anything the tests did not create: the
+ * seed writes and deletes, so one real row means this is the wrong database.
+ * Also checks the connection is the local test database.
+ */
+export async function assertOnlyTestData() {
+  assertLocalTestDatabaseUrl(process.env.DATABASE_URL);
+
+  // Courses and everything under them hang off a users row, so checking the
+  // accounts covers them. The rest are the rows that can exist without one.
+  const [found] = (await db.execute(sql`
+    select
+      (select count(*) from public.users
+        where id::text !~ ${TEST_ID.source} or email is null or email !~ ${TEST_EMAIL.source})::int as users,
+      (select count(*) from public.course_invitations where email not like '%@example.test')::int as invitations,
+      (select count(*) from public.organization_settings
+        where organization_name <> 'Learning Platform')::int as settings,
+      (select count(*) from public.admin_audit_log
+        where actor_id is null and target_user_id is null)::int as audit_rows
+  `)) as unknown as Record<string, number>[];
+
+  const foreign = Object.entries(found).filter(([, n]) => n > 0);
+  if (foreign.length) {
+    throw new Error(
+      `Refusing to seed: the database holds rows the tests did not create (${foreign
+        .map(([table, n]) => `${table}: ${n}`)
+        .join(", ")}). If it is the throwaway local database, run \`pnpm db:local:reset\`.`,
+    );
+  }
+}
+
+export async function createTestUser(u: { id: string; email: string; role: string; fullName?: string }) {
+  if (!TEST_ID.test(u.id) || !TEST_EMAIL.test(u.email)) {
+    throw new Error("test accounts need a reserved test id and an @example.test address");
+  }
+  await assertOnlyTestData();
+  // Inserting the email fires the invitation trigger, as a first sign-in will.
   await db.execute(sql`
-    INSERT INTO auth.users (
-      instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
-      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
-      confirmation_token, recovery_token, email_change, email_change_token_new, email_change_token_current
-    ) VALUES (
-      '00000000-0000-0000-0000-000000000000', ${u.id}::uuid, 'authenticated', 'authenticated',
-      ${u.email}, crypt('integration-test-password', gen_salt('bf')), now(),
-      '{"provider":"email","providers":["email"]}'::jsonb,
-      jsonb_build_object('full_name', ${u.fullName ?? u.email.split("@")[0]}::text),
-      now(), now(), '', '', '', '', ''
-    )
+    INSERT INTO public.users (id, email, full_name, role)
+    VALUES (${u.id}::uuid, ${u.email}, ${u.fullName ?? u.email.split("@")[0]}, ${u.role}::user_role)
     ON CONFLICT (id) DO NOTHING
   `);
-  await db.execute(sql`
-    INSERT INTO auth.identities (id, provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
-    VALUES (gen_random_uuid(), ${u.id}, ${u.id}::uuid,
-      jsonb_build_object('sub', ${u.id}::text, 'email', ${u.email}::text), 'email', now(), now(), now())
-    ON CONFLICT (provider_id, provider) DO NOTHING
-  `);
-  // The 0003 trigger created public.users with role 'student'; promote.
   await db.execute(sql`UPDATE public.users SET role = ${u.role}::user_role WHERE id = ${u.id}::uuid`);
 }
 
-export async function deleteAuthUser(id: string) {
-  // public.users has no FK to auth.users (trigger-maintained), so remove both.
+export async function deleteTestUser(id: string) {
+  if (!TEST_ID.test(id)) throw new Error("deleteTestUser only removes test accounts");
+  assertLocalTestDatabaseUrl(process.env.DATABASE_URL);
   await db.execute(sql`DELETE FROM public.users WHERE id = ${id}::uuid`);
-  await db.execute(sql`DELETE FROM auth.users WHERE id = ${id}::uuid`);
 }
 
 export async function seedUsers() {
-  for (const u of Object.values(SEED)) await createAuthUser(u);
+  for (const u of Object.values(SEED)) await createTestUser(u);
 }
 
 /** Remove everything the seeded users own so each run starts clean. */
 export async function resetSeedData() {
+  await assertOnlyTestData();
   const ids = Object.values(SEED).map((u) => u.id);
   await db.execute(sql`DELETE FROM public.courses WHERE professor_id IN ${ids}`);
   await db.execute(sql`DELETE FROM public.course_invitations WHERE email LIKE '%@example.test'`);
