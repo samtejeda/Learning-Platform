@@ -154,6 +154,8 @@ The `auth.users` triggers are gone (usually after a restore). Re-apply `drizzle/
 
 ## 5. Backups
 
+> **Amplify migration: pending the backups task.** This section and §4.3 describe the Supabase database that production on `main` still uses. `scripts/backup/` does not work against an Amplify database, and Amplify backups and restore drills are not built yet.
+
 ### 5.1 What you have
 
 Nightly (07:17 UTC) and on demand: one file `backup-<timestamp>.tar.age` per run, kept 30 days as a workflow artifact (Actions → the run → Artifacts). It is encrypted to your **public** key; only the private key you keep offline can open it. Inside: `app.dump` (schemas `public` + `drizzle`), `auth.dump` (`auth.users` + `auth.identities`), and a counts-only `manifest.txt`. Every run also restore-tests the dump into a throwaway Postgres and fails loudly if anything is off.

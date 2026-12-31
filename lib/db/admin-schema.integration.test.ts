@@ -251,7 +251,10 @@ describe("row level security", () => {
   });
 
   it("grants nothing on any table to anyone but the owner", async () => {
-    // The Data API serves only what has grants, so this is the wall itself.
+    // Our migrations grant nothing, which is what keeps the Data API shut. This
+    // proves that on plain Postgres. Amplify additionally grants service_role
+    // (AWS-signed server requests only) by its own default privileges; anon and
+    // authenticated get nothing there either (docs/DATABASE.md).
     const grants = (await db.execute(sql`
       select c.relname, a.grantee::regrole::text as grantee, a.privilege_type
       from pg_class c, lateral aclexplode(c.relacl) a

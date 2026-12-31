@@ -217,13 +217,15 @@ pnpm lint         # eslint
 pnpm typecheck    # tsc --noEmit
 pnpm test         # vitest (unit tests under lib/**)
 pnpm build:vercel # Vercel's build command: migrate (production only) then build
-pnpm db:generate  # diff lib/db/schema.ts against drizzle/meta and write a new migration
-pnpm db:migrate   # apply pending migrations in drizzle/ (run before every deploy)
-pnpm db:check     # verify drizzle/ migrations + snapshots are consistent
-pnpm db:studio    # open Drizzle Studio
+pnpm db:local:up  # local PostgreSQL 17 in Docker, migrations applied (db:local:reset, db:local:down)
+pnpm test:integration # against the local database only
+pnpm db:generate  # diff lib/db/schema.ts against migrations/meta and write a new migration
+pnpm db:migrate   # apply pending migrations/ to the LOCAL database
+pnpm db:check     # migrations/ consistent, and schema.ts has no change without a migration
+pnpm db:studio    # open Drizzle Studio on the local database
 ```
 
-Migrations are versioned in `drizzle/` and committed (including `drizzle/meta/`). There is deliberately no `db:push` script: push applies schema changes without recording them in the journal and desyncs the DB from `drizzle/`. Schema change workflow: edit `lib/db/schema.ts` → `pnpm db:generate` → review the SQL → commit → `pnpm db:migrate`. For SQL that Drizzle can't model (grants, triggers, functions) use `pnpm drizzle-kit generate --custom --name=<slug>` and write the SQL by hand.
+**On `migrate/amplify`** (see `docs/DATABASE.md`): migrations are versioned in `migrations/` (including `migrations/meta/`), and an Amplify deployment applies the `.sql` files itself. `drizzle/` is frozen, is what production on `main` still runs, and is removed by the cutover PR. There is deliberately no `db:push` script. Schema change workflow: edit `lib/db/schema.ts` → `pnpm db:generate` → review the SQL → `pnpm db:migrate` (local) → commit. For SQL that Drizzle can't model (triggers, functions, seed rows) use `pnpm exec drizzle-kit generate --custom --name=<slug>` and write the SQL by hand. No `db:*` or test command reads `.env.local`. `pnpm build`/`pnpm start` with a `DATABASE_URL` need `DB_ALLOW_DATABASE_URL_IN_PRODUCTION=1`.
 
 ### CI and deployment
 - **Branch strategy: nothing goes to `main` directly, ever** — not build agents, not Sam's own interactive sessions, no exceptions. All work (including docs-only changes) happens on its own branch (`git checkout -b <type>/<slug>`) and lands via pull request; parallel work via worktrees branches automatically either way. Every branch stops for Sam's review/merge — no self-merging to `main`. This is what `audit-prompts/cicd-and-version-control.md`'s "branch strategy" item checks for. (In effect since 2026-09-18; see `PROGRESS.md`.)
