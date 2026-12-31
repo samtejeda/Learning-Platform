@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { createAuthUser, deleteAuthUser } from "@/test/seed";
+import { createTestUser, deleteTestUser } from "@/test/seed";
 
 // Schema-level tests for migration 0013 (users.status, admin_audit_log,
 // organization_settings). The tables have no data layer yet, so these talk to
@@ -30,7 +30,7 @@ async function rejection(run: () => Promise<unknown>): Promise<{ code?: string; 
 
 async function cleanup() {
   await db.execute(sql`delete from public.admin_audit_log where actor_id in ${ALL} or target_user_id in ${ALL}`);
-  for (const id of ALL) await deleteAuthUser(id);
+  for (const id of ALL) await deleteTestUser(id);
 }
 
 const CHECK = "23514";
@@ -39,7 +39,7 @@ const UNIQUE = "23505";
 beforeAll(async () => {
   await cleanup();
   for (const [i, id] of ALL.entries()) {
-    await createAuthUser({ id, email: `admin-schema-${i}@example.test`, role: "student" });
+    await createTestUser({ id, email: `admin-schema-${i}@example.test`, role: "student" });
   }
 }, 60_000);
 
@@ -86,7 +86,7 @@ describe("users.status", () => {
     await db.execute(
       sql`update public.users set status = 'suspended', status_changed_at = now(), status_changed_by = ${OTHER}::uuid where id = ${TARGET}::uuid`,
     );
-    await deleteAuthUser(OTHER);
+    await deleteTestUser(OTHER);
     const [row] = (await db.execute(
       sql`select status, status_changed_at is not null as has_time, status_changed_by from public.users where id = ${TARGET}::uuid`,
     )) as unknown as Rows;
@@ -94,7 +94,7 @@ describe("users.status", () => {
     await db.execute(
       sql`update public.users set status = 'active', status_changed_at = null, status_changed_by = null where id = ${TARGET}::uuid`,
     );
-    await createAuthUser({ id: OTHER, email: "admin-schema-2@example.test", role: "student" });
+    await createTestUser({ id: OTHER, email: "admin-schema-2@example.test", role: "student" });
   });
 });
 
@@ -150,17 +150,19 @@ describe("admin_audit_log", () => {
     `)) as unknown as { id: string }[];
     const id = created[0].id;
 
-    await deleteAuthUser(OTHER);
+    await deleteTestUser(OTHER);
     let [row] = (await db.execute(
       sql`select actor_id, target_user_id, action, from_value, to_value from public.admin_audit_log where id = ${id}::uuid`,
     )) as unknown as Rows;
     expect(row).toEqual({ actor_id: ACTOR, target_user_id: null, action: "role_changed", from_value: "student", to_value: "admin" });
 
-    await deleteAuthUser(ACTOR);
+    await deleteTestUser(ACTOR);
     [row] = (await db.execute(
       sql`select actor_id, target_user_id, action from public.admin_audit_log where id = ${id}::uuid`,
     )) as unknown as Rows;
     expect(row).toEqual({ actor_id: null, target_user_id: null, action: "role_changed" });
+    // Nothing else can find this row now, and the seed guard treats it as foreign.
+    await db.execute(sql`delete from public.admin_audit_log where id = ${id}::uuid`);
   });
 
   it("has the latest-first and by-target indexes", async () => {
@@ -248,7 +250,24 @@ describe("row level security", () => {
     expect(pol).toHaveLength(0);
   });
 
-  it("the public REST API with the anon key reads nothing from them", async () => {
+  it("grants nothing on any table to anyone but the owner", async () => {
+    // The Data API serves only what has grants, so this is the wall itself.
+    const grants = (await db.execute(sql`
+      select c.relname, a.grantee::regrole::text as grantee, a.privilege_type
+      from pg_class c, lateral aclexplode(c.relacl) a
+      where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and a.grantee <> c.relowner
+    `)) as unknown as Rows;
+    expect(grants).toEqual([]);
+    const unprotected = (await db.execute(sql`
+      select relname from pg_class
+      where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity
+    `)) as unknown as Rows;
+    expect(unprotected).toEqual([]);
+  });
+
+  // SKIPPED: Supabase's REST API does not exist on this branch's database. The
+  // Amplify Data API check belongs to the first deploy of the backend.
+  it.skip("the public REST API with the anon key reads nothing from them [skipped: no Supabase REST API on Amplify]", async () => {
     const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     expect(base && anon).toBeTruthy();

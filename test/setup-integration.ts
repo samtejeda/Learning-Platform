@@ -1,9 +1,19 @@
 import { vi } from "vitest";
+import { assertLocalTestDatabaseUrl } from "@/lib/db/local-guard.mjs";
 
 if (process.env.INTEGRATION_TESTS !== "1") {
   throw new Error(
-    "Integration tests touch the database in .env.local. Run `pnpm test:integration` (sets INTEGRATION_TESTS=1).",
+    "Integration tests write to the local test database. Run `pnpm test:integration` (sets INTEGRATION_TESTS=1).",
   );
+}
+
+// Only the throwaway local database (vitest.integration.config.mts sets it).
+assertLocalTestDatabaseUrl(process.env.DATABASE_URL);
+
+// No test may reach the live Supabase project or an AWS backend, whatever the
+// shell or an env file happens to export.
+for (const name of Object.keys(process.env)) {
+  if (/^(NEXT_PUBLIC_SUPABASE_|SUPABASE_|AMPLIFY_|DIRECT_URL$)/.test(name)) delete process.env[name];
 }
 
 // ─── Acting user ──────────────────────────────────────────────────────────────

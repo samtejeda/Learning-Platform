@@ -21,7 +21,9 @@ const path = lectureObjectPath(randomUUID(), randomUUID(), "video/mp4");
 // the codec, so this exercises the same path a real (much larger) file takes.
 const body = new Blob([new Uint8Array(64).map((_, i) => i)], { type: "video/mp4" });
 
-describe("Supabase Storage round trip (private lectures bucket)", () => {
+// SKIPPED until M2 (S3 storage): this talks to real Supabase Storage, which on
+// this branch would be the live project. M2 replaces it with an S3 round trip.
+describe.skip("Supabase Storage round trip (private lectures bucket) [skipped until M2: S3 storage]", () => {
   afterAll(async () => {
     await removeObjects([path]).catch(() => {});
   });

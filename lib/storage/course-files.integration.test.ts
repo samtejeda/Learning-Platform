@@ -21,7 +21,9 @@ const materialId = randomUUID();
 const path = courseMaterialObjectPath(courseId, materialId, "application/pdf");
 const body = new Blob([new Uint8Array(64).map((_, i) => i)], { type: "application/pdf" });
 
-describe("Supabase Storage round trip (private course-files bucket)", () => {
+// SKIPPED until M2 (S3 storage): this talks to real Supabase Storage, which on
+// this branch would be the live project. M2 replaces it with an S3 round trip.
+describe.skip("Supabase Storage round trip (private course-files bucket) [skipped until M2: S3 storage]", () => {
   afterAll(async () => {
     await removeCourseFileObjects([path]).catch(() => {});
   });
